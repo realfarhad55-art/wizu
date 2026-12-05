@@ -930,16 +930,145 @@ def _ps_short_num(n):
             return f"{n / div:.2f}".rstrip("0").rstrip(".") + suf
     return (f"{n:,.4f}" if n < 1 else f"{n:,.2f}").rstrip("0").rstrip(".")
 
+
+# ── Solana PinkSale on-chain reader (PINKSALE_SOL_ONCHAIN_NOV30) ─────────────
+# PinkSale's API + website are Cloudflare-blocked and the EVM on-chain reader
+# returns {} for SOL, so the pool account itself is the source. Layout verified
+# against VI Stars Network (GTAVI) fairlaunch, pool
+# k53jQoM9RMyU83c8YZGQAWUBWsoR6oMHpghE7TcMXgS (SoftCap 10 SOL, 350M presale,
+# 31% liq, 2026-08-22 12:00 -> 2026-08-25 17:00 UTC).
+_PS_SOL_PROGRAM = "Pinks8fXRcJ8EpNjK4vCf7saJ5hFeP9zRXGPwZrTukQ"
+_PS_SOL_RPCS = ["https://api.mainnet-beta.solana.com"]
+_PS_SOL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+
+def _ps_sol_onchain_details(info: dict) -> dict:
+    """Solana PinkSale pool details from the pool account. Returns {} if the
+    pool is not a PinkSale Solana pool or the read fails."""
+    if (info.get("platform") or "") != "PinkSale":
+        return {}
+    if (info.get("chain") or "").upper() not in ("SOL", "SOLANA"):
+        return {}
+    addr = info.get("address", "")
+    if not addr or addr.startswith("0x"):
+        return {}
+    out = {}
+    for rpc in _PS_SOL_RPCS:
+        try:
+            r = requests.post(rpc, json={"jsonrpc": "2.0", "id": 1,
+                "method": "getAccountInfo",
+                "params": [addr, {"encoding": "base64"}]}, timeout=5)
+            val = (r.json().get("result") or {}).get("value")
+            if not val:
+                continue
+            if val.get("owner") != _PS_SOL_PROGRAM:
+                logger.warning(f"PinkSale SOL pool owner mismatch for {addr}: {val.get('owner')}")
+                return {}
+            raw = base64.b64decode((val.get("data") or [""])[0])
+            if len(raw) < 330:
+                return {}
+            def _u64(o):
+                return int.from_bytes(raw[o:o + 8], "little")
+            start_ts, end_ts = _u64(270), _u64(278)
+            hard_lam, soft_lam = _u64(286), _u64(302)
+            tokens_raw = _u64(310)
+            liq_pct = raw[326]
+            if start_ts:
+                out["start_time"] = time.strftime("%Y.%m.%d %H:%M (UTC)", time.gmtime(start_ts))
+            if end_ts:
+                out["end_time"] = time.strftime("%Y.%m.%d %H:%M (UTC)", time.gmtime(end_ts))
+            if soft_lam:
+                out["soft_cap"] = soft_lam / 1e9
+            if hard_lam:
+                out["hard_cap"] = hard_lam / 1e9
+            out["sale_type"] = "Fairlaunch" if not hard_lam else "Presale"
+            if liq_pct:
+                out["liquidity"] = f"{liq_pct}%"
+            # Token decimals: find the mint among the pubkeys stored in the
+            # pool account, then read its decimals. The mint sits at offset
+            # 142 for the GTAVI fairlaunch, but the layout can differ, so
+            # scan the header region (offsets 0-270) in batched RPC calls.
+            # Skip the wrapped-SOL mint (So1111...) which is also stored.
+            dec = None
+            try:
+                _ALPHA = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+                def _b58(b):
+                    n = int.from_bytes(b, "big")
+                    s = ""
+                    while n > 0:
+                        n, rem = divmod(n, 58)
+                        s = _ALPHA[rem] + s
+                    pad = 0
+                    for c in b:
+                        if c == 0:
+                            pad += 1
+                        else:
+                            break
+                    return "1" * pad + s
+                _WSOL = "So11111111111111111111111111111111111111112"
+                _offs = list(range(0, 271))
+                for _i in range(0, len(_offs), 100):
+                    _batch = _offs[_i:_i + 100]
+                    _pubs = [_b58(raw[o:o + 32]) for o in _batch]
+                    rr = requests.post(rpc, json={"jsonrpc": "2.0", "id": 1,
+                        "method": "getMultipleAccounts",
+                        "params": [_pubs, {"encoding": "jsonParsed"}]}, timeout=5)
+                    for _o, _p, v in zip(_batch, _pubs, (rr.json().get("result") or {}).get("value") or []):
+                        if not v or _p == _WSOL:
+                            continue
+                        if v.get("owner") != _PS_SOL_TOKEN_PROGRAM:
+                            continue
+                        parsed = (v.get("data") or {}).get("parsed") or {}
+                        if parsed.get("type") == "mint":
+                            dec = (parsed.get("info") or {}).get("decimals")
+                            break
+                    if dec is not None:
+                        break
+            except Exception:
+                dec = None
+            if tokens_raw and dec is not None:
+                out["tokens_presale"] = tokens_raw / (10 ** int(dec))
+                if liq_pct:
+                    out["tokens_liquidity"] = out["tokens_presale"] * liq_pct / 100
+            out["currency"] = "SOL"
+            # PINKSALE_LIVE_DEC01: mark fields the SOL pool layout
+            # never exposes, so the post says "No Min Buy" etc.
+            # instead of "N/A".
+            _none = []
+            if not out.get("min_buy"):
+                _none.append("min_buy")
+            if not out.get("max_buy"):
+                _none.append("max_buy")
+            if not out.get("soft_cap"):
+                _none.append("soft_cap")
+            if not out.get("hard_cap"):
+                _none.append("hard_cap")
+            if _none:
+                out["_none"] = _none
+            return out
+        except Exception as e:
+            logger.warning(f"PinkSale SOL on-chain read failed ({rpc}): {e}")
+            continue
+    return out
+
 def fetch_launchpad_details_sync(info: dict, post_text: str = "") -> dict:
     """Best-effort sale details.
     Order: on-chain contract → platform API → page HTML → KOL post text."""
     out = {}
+    _t0 = time.time()  # PINKSALE_LIVE_DEC01: 10s post budget
     addr  = info.get("address", "")
     chain = info.get("chain", "")
     try:
         out.update({k: v for k, v in (_ps_onchain_details(info) or {}).items() if v not in (None, "")})
     except Exception as e:
         logger.warning(f"on-chain sale read failed: {e}")
+
+    # PINKSALE_SOL_ONCHAIN_NOV30: Solana PinkSale pools have no EVM contract
+    # and the API/page are Cloudflare-blocked, so read the pool account.
+    if info.get("platform") == "PinkSale" and (chain or "").upper() in ("SOL", "SOLANA"):
+        try:
+            out.update({k: v for k, v in (_ps_sol_onchain_details(info) or {}).items() if v not in (None, "")})
+        except Exception as e:
+            logger.warning(f"PinkSale SOL on-chain read failed: {e}")
 
     # CheesePad: official API is authoritative — it overrides the on-chain guess
     if info.get("platform") == "CheesePad":
@@ -963,6 +1092,12 @@ def fetch_launchpad_details_sync(info: dict, post_text: str = "") -> dict:
             except Exception:
                 pass
             return out
+
+    # PINKSALE_LIVE_DEC01: if the on-chain read already ate most of the
+    # 10s budget, skip the slow API/page fallbacks and post what we have.
+    if time.time() - _t0 > 5:
+        _lp_sanity_amounts(out)
+        return out
 
     for url_tpl in _LP_API_CANDIDATES.get(info.get("platform", ""), []):
         try:
@@ -1059,6 +1194,8 @@ def build_launchpad_post(channel: str, msg_id, info: dict, details: dict) -> str
     body += line("Presale Rate", "rate")
     body += line("Listing Rate", "listing_rate")
     body += line("Liquidity", "liquidity")
+    body += line("Tokens For Presale", "tokens_presale")
+    body += line("Tokens For Liquidity", "tokens_liquidity")
     body += line("Lockup", "lock_time")
     body += line("Starts", "start_time")
     body += line("Ends", "end_time")
@@ -1396,7 +1533,19 @@ def _ps_epoch(v):
                 if n > 1e12:
                     n = n / 1000.0
             elif txt:
-                n = datetime.fromisoformat(txt.replace("Z", "+00:00")).timestamp()
+                try:
+                    n = datetime.fromisoformat(txt.replace("Z", "+00:00")).timestamp()
+                except Exception:
+                    # PINKSALE_LIVE_DEC01: SOL on-chain dates are
+                    # "2026.08.22 12:00 (UTC)" - parse them as UTC too.
+                    n = None
+                    for _fmt in ("%Y.%m.%d %H:%M (UTC)", "%Y.%m.%d %H:%M"):
+                        try:
+                            _dt = datetime.strptime(txt, _fmt)
+                            n = (_dt - datetime(1970, 1, 1)).total_seconds()
+                            break
+                        except Exception:
+                            continue
         except Exception:
             n = None
     if n and 1_000_000_000 < n < 4_000_000_000:
@@ -1435,14 +1584,25 @@ def _xalert_details_map():
 def _xalert_details_id(call_key: str) -> str:
     return hashlib.sha256(call_key.encode("utf-8")).hexdigest()[:12]
 
-def _register_xalert_details(channel: str, ca: str, x_val=None) -> str:
-    """Ensure this call's Details deep-link will resolve, and return its id."""
+def _register_xalert_details(channel: str, ca: str, x_val=None, symbol=None) -> str:
+    """Ensure this call's Details deep-link will resolve, and return its id.
+    DEC04: the sid is unique per call + X level + kind, so tapping Details
+    on an old 2x post no longer shows the newest level, and X links can
+    never collide with drop links (drop uses the 'drop:' prefix). The
+    entry keeps a snapshot (channel/ca/level/symbol) so /start can still
+    show something useful after the call is pruned from tracking."""
     call_key = f"{channel}_{ca}"
-    sid = _xalert_details_id(call_key)
+    sid = hashlib.sha256(f"x:{call_key}:{x_val}".encode("utf-8")).hexdigest()[:12]
     m = _xalert_details_map()
-    entry = {"call_key": call_key, "x_val": x_val}
+    entry = {"call_key": call_key, "x_val": x_val, "kind": "x",
+             "channel": channel, "ca": ca, "symbol": symbol or ""}
     if m.get(sid) != entry:
         m[sid] = entry
+        # Legacy sid (pre-DEC04 bare call_key hash) so Details links
+        # already posted keep resolving.
+        _legacy_sid = _xalert_details_id(call_key)
+        if _legacy_sid != sid:
+            m.setdefault(_legacy_sid, entry)
         save_json(XALERT_DETAILS_FILE, m)
     return sid
 
@@ -1592,7 +1752,9 @@ def _ps_tw(txt, bold=False):
         elif ch == "%":             w += 730
         elif ch.isupper():          w += 650
         else:                       w += 560
-    return w if bold else int(w * 0.96)
+    # PINKSALE_LIVE_DEC01: bold labels render wider than the estimate
+    # on the user's font, so the 2nd grid column drifted left.
+    return int(w * 1.08) if bold else int(w * 0.96)
 
 def _ps_pad(units):
     """Invisible NON-breaking spaces worth ~`units`/1000 em (line never wraps inside)."""
@@ -1656,7 +1818,7 @@ def build_pinksale_post(channel, msg_id, info, details, pid):
             "sale_type": _ps_sale_type(details, info),
             "soft_cap": soft or "No Soft Cap", "hard_cap": hard or "No Hard Cap",
             "min_buy": mnb or "No Min Buy", "max_buy": mxb or "No Max Buy",
-            "raised": raised or "", "starts": (kind + " is live") if live else (start or "N/A"),
+            "raised": raised or "", "starts": (kind + " is already live on pinksale") if live else (start or "N/A"),
             "ends": end or "N/A", "pinksale_link": ps_link, "details_link": det_link,
             "channel_link": ch_link,
         })
@@ -1696,14 +1858,14 @@ def build_pinksale_post(channel, msg_id, info, details, pid):
 
     t += f"{_e(PS_HDR_SALE_ID, '🩷')} <b>SALE Details</b>\n"
     t += ("<blockquote>" + _ps_grid(LBL, VAL, [
-        ("Min Buy", mnb or _lp_na(details, "min_buy", "No Min")),
-        ("Max Buy", mxb or _lp_na(details, "max_buy", "No Max")),
+        ("Min Buy", mnb or _lp_na(details, "min_buy", "No Min Buy")),
+        ("Max Buy", mxb or _lp_na(details, "max_buy", "No Max Buy")),
         ("Softcap", soft or _lp_na(details, "soft_cap", "No Soft Cap")),
         ("Hardcap", hard or _lp_na(details, "hard_cap", "No Hard Cap")),
     ]) + "</blockquote>\n\n")
 
     t += f"{_e(PS_HDR_TIME_ID, '🩷')} <b>TIME Details</b>\n"
-    t += (f"<blockquote>{VAL} <b>Starts:</b> {(kind + ' is already live') if live else (start or 'N/A')}\n"
+    t += (f"<blockquote>{VAL} <b>Starts:</b> {(kind + ' is already live on pinksale') if live else (start or 'N/A')}\n"
           f"{VAL} <b>Ends:</b> {end or 'N/A'}</blockquote>\n\n")
 
     t += (f'{_e(PS_LINK_DETAILS_ID, "🩷")}<a href="{det_link}">Details</a>  '
@@ -1751,7 +1913,7 @@ def build_ps_details_text(pid, rec, premium=True):
             "raised": (_ps_amount(d.get("raised"), chain) or _ps_zero(chain)) if live else "",
             "min_buy": _ps_amount(d.get("min_buy"), chain) or "No Min Buy",
             "max_buy": _ps_amount(d.get("max_buy"), chain) or "No Max Buy",
-            "starts": (f"{kind_now} is live") if live else (_ps_time(d.get("start_time")) or "N/A"),
+            "starts": (f"{kind_now} is already live on pinksale") if live else (_ps_time(d.get("start_time")) or "N/A"),
             "ends": _ps_time(d.get("end_time")) or "N/A",
             "presale_rate": _ps_clean(d.get("rate")) or "",
             "listing_rate": _ps_clean(d.get("listing_rate")) or "",
@@ -1784,10 +1946,10 @@ def build_ps_details_text(pid, rec, premium=True):
           f"We’ve detected it. Here are the key details.\n\n")
 
     # SALE Details — same look as the channel post (emoji style + quote)
-    mnb  = _ps_amount(d.get("min_buy"), chain) or "N/A"
-    mxb  = _ps_amount(d.get("max_buy"), chain) or "N/A"
-    soft = _ps_amount(d.get("soft_cap"), chain) or "N/A"
-    hard = _ps_amount(d.get("hard_cap"), chain) or "N/A"
+    mnb  = _ps_amount(d.get("min_buy"), chain) or "No Min Buy"
+    mxb  = _ps_amount(d.get("max_buy"), chain) or "No Max Buy"
+    soft = _ps_amount(d.get("soft_cap"), chain) or "No Soft Cap"
+    hard = _ps_amount(d.get("hard_cap"), chain) or "No Hard Cap"
     t += f"{pe(PS_HDR_SALE_ID, '🩷')} <b>SALE Details</b>\n"
     t += ("<blockquote>" + _ps_grid(LBL, VAL, [
         ("Min Buy", mnb), ("Max Buy", mxb), ("Softcap", soft), ("Hardcap", hard),
@@ -2378,10 +2540,10 @@ def build_cheesepad_post(channel, msg_id, info, details, pid):
         rendered = _render_template(custom_tpl, {
             "name": html.escape(name), "caller": html.escape(channel), "chain": chain,
             "sale_type": _cp_sale_type(details, info),
-            "soft_cap": soft or "N/A", "hard_cap": hard or "No Hard Cap",
+            "soft_cap": soft or "No Soft Cap", "hard_cap": hard or "No Hard Cap",
             "min_buy": mnb or "No Min Buy", "max_buy": mxb or "No Max Buy",
             "raised": raised if (live and raised) else "",
-            "starts": (kind + " is already live") if live else (start or "N/A"),
+            "starts": (kind + " is already live on cheesepad") if live else (start or "N/A"),
             "ends": end or "N/A", "cheesepad_link": pool_link, "details_link": det_link,
             "kol_link": ch_link,
         })
@@ -2421,14 +2583,14 @@ def build_cheesepad_post(channel, msg_id, info, details, pid):
 
     t += f"{_e(CP_HDR_SALE_ID, '🧀')} <b>SALE Details</b>\n"
     t += ("<blockquote>" + _ps_grid(LBL, VAL, [
-        ("Min Buy", mnb or _lp_na(details, "min_buy", "No Min")),
-        ("Max Buy", mxb or _lp_na(details, "max_buy", "No Max")),
+        ("Min Buy", mnb or _lp_na(details, "min_buy", "No Min Buy")),
+        ("Max Buy", mxb or _lp_na(details, "max_buy", "No Max Buy")),
         ("Softcap", soft or _lp_na(details, "soft_cap", "No Soft Cap")),
         ("Hardcap", hard or _lp_na(details, "hard_cap", "No Hard Cap")),
     ]) + "</blockquote>\n\n")
 
     t += f"{_e(CP_HDR_TIME_ID, '🧀')} <b>TIME Details</b>\n"
-    t += (f"<blockquote>{VAL} <b>Starts:</b> {(kind + ' is already live') if live else (start or 'N/A')}\n"
+    t += (f"<blockquote>{VAL} <b>Starts:</b> {(kind + ' is already live on cheesepad') if live else (start or 'N/A')}\n"
           f"{VAL} <b>Ends:</b> {end or 'N/A'}</blockquote>\n\n")
 
     t += (f'{_e(CP_LINK_DETAILS_ID, "🧀")}<a href="{det_link}">Details</a>  '
@@ -2482,7 +2644,7 @@ def build_cp_details_text(pid, rec, premium=True):
             "raised": (_ps_amount(d.get("raised"), chain) or _ps_zero(chain)) if live else "",
             "min_buy": _ps_amount(d.get("min_buy"), chain) or "No Min Buy",
             "max_buy": _ps_amount(d.get("max_buy"), chain) or "No Max Buy",
-            "starts": (kind + " is live") if live else (_ps_time(d.get("start_time")) or "N/A"),
+            "starts": (kind + " is already live on cheesepad") if live else (_ps_time(d.get("start_time")) or "N/A"),
             "ends": _ps_time(d.get("end_time")) or "N/A",
             "presale_rate": _ps_clean(d.get("rate")) or "",
             "listing_rate": _ps_clean(d.get("listing_rate")) or "",
