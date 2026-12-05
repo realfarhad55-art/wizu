@@ -978,6 +978,447 @@ async def cmd_replybroadcast(update: Update, context: ContextTypes.DEFAULT_TYPE)
         f"Cancel karne ke liye /cancel.",
         parse_mode="HTML")
 
+
+# KOL_BROADCAST_NOV25 - personalised broadcast to KOL channel owners.
+# /kolbroadcast: owner sends a template with {Username} / {Channel}; each
+# listed channel's owner gets a DM with THEIR OWN username and channel
+# name. Mirrors the normal Broadcast flow (preview -> Send / Rewrite /
+# Cancel, recorded in broadcasts.json so /pinbroadcast, /replybroadcast,
+# /editbroadcast and /deletebroadcast all work on it), but the text is
+# rendered per recipient. No auto-pin (same rule as normal broadcasts).
+
+_KOL_PLACEHOLDER_RE = re.compile(r"\{(username|channel)\}", re.IGNORECASE)
+
+
+def _kol_html_escape(s):
+    return (str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def _kol_display_name(username, first_name):
+    # What {Username} becomes: @username, else first name, else "there".
+    if username:
+        return "@" + str(username).lstrip("@")
+    if first_name:
+        return str(first_name)
+    return "there"
+
+
+async def _kol_resolve_recipients(context, wanted):
+    # Resolve one recipient per channel: {uid, username, first_name, channel}.
+    # wanted: list of channel keys, or None for every tracked channel.
+    # Owner lookup order: linked owner (kol_owners) first, then the channel
+    # creator via getChatAdministrators. Returns (recipients, no_owner).
+    # no_owner: channel keys with no owner found (bot not admin / API failed).
+    # Recipients are sorted by channel name so the order is stable.
+    if wanted:
+        channels = [str(c).lstrip("@").lower() for c in wanted]
+    else:
+        channels = [str(c).lstrip("@").lower() for c in load_channels()]
+    owners = load_kol_owners() or {}
+    users = load_users_dict() or {}
+    recipients = []
+    no_owner = []
+    for key in channels:
+        uid = None
+        username = None
+        first_name = None
+        try:
+            raw = owners.get(key)
+            uid = int(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            uid = None
+        if uid is None:
+            try:
+                admins = await context.bot.get_chat_administrators(f"@{key}")
+            except Exception as e:
+                admins = None
+                logger.warning(f"kolbroadcast: getChatAdministrators failed @{key}: {e}")
+            if admins:
+                for adm in admins:
+                    if getattr(adm, "status", "") == "creator":
+                        u = getattr(adm, "user", None)
+                        if u is not None:
+                            uid = getattr(u, "id", None)
+                            username = getattr(u, "username", None)
+                            first_name = getattr(u, "first_name", None)
+                        break
+        if uid is None:
+            no_owner.append(key)
+            continue
+        if not username:
+            rec = users.get(str(uid)) or {}
+            username = rec.get("username") or username
+            first_name = first_name or rec.get("name")
+        if not username and not first_name:
+            try:
+                u = await context.bot.get_chat(uid)
+                username = getattr(u, "username", None)
+                first_name = getattr(u, "first_name", None)
+            except Exception:
+                pass
+        recipients.append({"uid": int(uid), "username": username,
+                           "first_name": first_name, "channel": key})
+    recipients.sort(key=lambda r: r["channel"])
+    return recipients, no_owner
+
+
+def _kol_ent_get(ent):
+    # KOLCAST_RENDERFIX_NOV30: read offset/length from a MessageEntity
+    # object OR a plain dict.
+    if isinstance(ent, dict):
+        return int(ent.get("offset") or 0), int(ent.get("length") or 0)
+    return int(getattr(ent, "offset", 0) or 0), int(getattr(ent, "length", 0) or 0)
+
+
+def _kol_ent_set(ent, key, val):
+    # KOLCAST_RENDERFIX_NOV30: write offset/length back to an object OR a
+    # dict. Never raises (a dict has no attribute slot; a frozen object
+    # rejects setattr) - the caller drops unusable entities instead.
+    if isinstance(ent, dict):
+        ent[key] = int(val)
+        return
+    try:
+        setattr(ent, key, int(val))
+    except Exception:
+        pass
+
+
+def _kol_render_text_entities(text, entities, username, first_name, channel):
+    # Render {Username}/{Channel} in text and shift entity offsets so
+    # bold/italic/links/premium emoji still land on the right characters.
+    # Returns (new_text, new_entities_or_None). Entities are copied, never
+    # mutated in place, so the stored draft stays pristine for the next
+    # recipient.
+    # KOLCAST_RENDERFIX_NOV30: NEVER raises. A bad entity used to crash the
+    # whole preview AND the send (status left hanging at "Sending...").
+    # On any failure, return the rendered text with entities=None (plain
+    # text) so the broadcast still sends.
+    import copy as _copy
+    uname = _kol_display_name(username, first_name)
+    chname = "@" + _display_handle(channel)
+    try:
+        matches = [(m.start(), m.end(),
+                    uname if m.group(1).lower() == "username" else chname)
+                   for m in _KOL_PLACEHOLDER_RE.finditer(text or "")]
+    except Exception:
+        matches = []
+    if not matches:
+        try:
+            return text, list(entities) if entities else None
+        except Exception:
+            return text, None
+    try:
+        ents = [_copy.copy(e) for e in (entities or [])]
+    except Exception:
+        ents = []
+    out = text or ""
+    shift = 0
+    try:
+        for s, e, repl in matches:
+            s2, e2 = s + shift, e + shift
+            delta = len(repl) - (e - s)
+            out = out[:s2] + repl + out[e2:]
+            for ent in ents:
+                o, l = _kol_ent_get(ent)
+                if o + l <= s2:
+                    continue
+                if o >= e2:
+                    _kol_ent_set(ent, "offset", o + delta)
+                else:
+                    # Entity overlaps the replaced span: keep its start, stretch it.
+                    if o > s2:
+                        _kol_ent_set(ent, "offset", s2)
+                    _kol_ent_set(ent, "length", max(0, l + delta))
+            shift += delta
+    except Exception as ex:
+        logger.warning(f"KOL render entity shift failed ({ex}) - sending plain text")
+        return out, None
+    good = []
+    for ent in ents:
+        try:
+            o, l = _kol_ent_get(ent)
+        except Exception:
+            continue
+        if l > 0 and 0 <= o and o + l <= len(out):
+            good.append(ent)
+    return out, good or None
+
+
+def _kol_render_draft(draft, username, first_name, channel):
+    # Return a copy of a stored broadcast draft with {Username}/{Channel}
+    # replaced for one recipient (text + entities adjusted). Forward drafts
+    # cannot be personalised - returned unchanged.
+    # KOLCAST_RENDERFIX_NOV30: never raise - a render failure must not kill
+    # the preview or the send; fall back to the raw draft.
+    try:
+        kind = (draft or {}).get("kind")
+        if kind == "text":
+            txt, ents = _kol_render_text_entities(draft.get("text") or "",
+                                                  draft.get("entities"),
+                                                  username, first_name, channel)
+            return {"kind": "text", "text": txt, "entities": ents}
+        if kind in ("photo", "video"):
+            cap, ents = _kol_render_text_entities(draft.get("caption") or "",
+                                                  draft.get("caption_entities"),
+                                                  username, first_name, channel)
+            return {"kind": kind, "file_id": draft.get("file_id"),
+                    "caption": cap, "caption_entities": ents}
+        return dict(draft or {})
+    except Exception as ex:
+        logger.warning(f"KOL render draft failed ({ex}) - using raw draft")
+        return dict(draft or {})
+
+
+def _kolbroadcast_preview_kb():
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ Send", callback_data="kbc:send"),
+        InlineKeyboardButton("✏️ Rewrite", callback_data="kbc:rewrite"),
+    ], [
+        InlineKeyboardButton("❌ Cancel", callback_data="kbc:cancel"),
+    ]])
+
+
+async def _kolbroadcast_show_preview(context, uid, draft, recipients, no_owner):
+    # Show the template rendered for the FIRST recipient (so the owner sees
+    # real values), plus the recipient count. Nothing is sent to owners here.
+    first = recipients[0]
+    shown = _kol_render_draft(draft, first.get("username"), first.get("first_name"), first.get("channel"))
+    pv_ok = True
+    try:
+        if shown.get("kind") == "photo":
+            await context.bot.send_photo(uid, photo=shown["file_id"], caption=shown.get("caption") or "", caption_entities=shown.get("caption_entities") or None)
+        elif shown.get("kind") == "video":
+            await context.bot.send_video(uid, video=shown["file_id"], caption=shown.get("caption") or "", caption_entities=shown.get("caption_entities") or None)
+        elif shown.get("kind") == "text":
+            await context.bot.send_message(uid, shown.get("text") or "", entities=shown.get("entities") or None)
+        else:
+            await context.bot.forward_message(uid, from_chat_id=shown["from_chat_id"], message_id=shown["message_id"])
+    except Exception as e:
+        pv_ok = False
+        logger.warning(f"KOL broadcast preview send failed: {e}")
+    head = "👀 <b>KOL Broadcast Preview</b>\n\n"
+    if not pv_ok:
+        head += "⚠️ Preview copy could not be sent (check the draft) - you can still Send or Cancel.\n\n"
+    head += (f"This is how it looks for the first recipient "
+             f"(<code>{_kol_html_escape(_kol_display_name(first.get('username'), first.get('first_name')))}</code> / "
+             f"<code>@{_display_handle(first.get('channel'))}</code>). "
+             f"<code>{{Username}}</code> and <code>{{Channel}}</code> change for each owner.\n\n")
+    if shown.get("kind") == "forward":
+        head += "ℹ️ Forwarded messages cannot be personalised - everyone gets the same forward.\n\n"
+    head += (f"📩 <b>{len(recipients)} KOL owner(s)</b> will get this DM.\n")
+    if no_owner:
+        shown_no = ", ".join("@" + _display_handle(c) for c in no_owner[:10])
+        more = f" and {len(no_owner) - 10} more" if len(no_owner) > 10 else ""
+        head += (f"⚠️ No owner found for: {shown_no}{more} - they will be skipped.\n")
+    head += "\nCheck everything, then tap <b>Send</b> - or <b>Rewrite</b> / <b>Cancel</b>."
+    try:
+        await context.bot.send_message(uid, head, parse_mode="HTML", reply_markup=_kolbroadcast_preview_kb())
+    except Exception as e:
+        logger.warning(f"KOL broadcast preview buttons failed: {e}")
+
+
+async def _kolbroadcast_execute(context, draft, recipients, status_msg=None):
+    # Send a personalised draft to every recipient (about 1 msg/sec).
+    # Same resilience as the normal broadcast: RetryAfter -> sleep + retry
+    # once; BadRequest parse/entities -> one plain-text retry; blocked ->
+    # counted, never aborts the rest. Returns (ok, fail, blocked, sent_messages).
+    ok = fail = blocked = 0
+    sent_messages = []
+    for i, r in enumerate(recipients):
+        tid = r["uid"]
+        shown = _kol_render_draft(draft, r.get("username"), r.get("first_name"), r.get("channel"))
+        sent = None
+        try:
+            try:
+                sent = await _broadcast_send_one(context, shown, tid)
+            except RetryAfter as e_flood:
+                wait_s = float(getattr(e_flood, "retry_after", 3)) + 1
+                logger.warning(f"KOL broadcast flood-wait: sleeping {wait_s}s (tid={tid})")
+                await asyncio.sleep(wait_s)
+                sent = await _broadcast_send_one(context, shown, tid)
+            except BadRequest as e_bad:
+                # KOLCAST_ENTITYFIX_NOV30: "Entity text_invalid" contains
+                # neither "parse" nor "entities", so the old check never
+                # retried plain and the send counted as Failed. Retry plain
+                # on ANY BadRequest - plain text almost always sends.
+                logger.warning(f"KOL broadcast BadRequest for {tid}: {e_bad} - retrying plain")
+                sent = await _broadcast_send_one(context, shown, tid, plain=True)
+            ok += 1
+            if sent is not None:
+                sent_messages.append({"chat_id": tid, "message_id": sent.message_id})
+        except Exception as e:
+            err_str = str(e).lower()
+            if isinstance(e, Forbidden) or any(x in err_str for x in ("deactivated", "deleted", "blocked", "bot was kicked", "user not found", "chat not found", "forbidden")):
+                blocked += 1
+            else:
+                fail += 1
+                logger.error(f"KOL broadcast send failed for {tid}: {e}")
+        if i + 1 < len(recipients):
+            await asyncio.sleep(1)
+        if status_msg is not None and (i + 1) % 25 == 0:
+            try:
+                await status_msg.edit_text(f"⏳ Progress: {i+1}/{len(recipients)} owners done...")
+            except Exception:
+                pass
+    return ok, fail, blocked, sent_messages
+
+
+async def _kbc_confirm_send(query, context):
+    # "Send" on a KOL broadcast preview: send the personalised draft to
+    # every recipient, record it (so /pinbroadcast, /replybroadcast,
+    # /editbroadcast and /deletebroadcast all work), and replace the
+    # preview with the Done summary + Pin button.
+    uid = query.from_user.id
+    si = owner_edit_state.get(uid, {}) or {}
+    if si.get("state") != ST_KOLBROADCAST_PREVIEW:
+        try: await query.edit_message_text("⚠️ Preview expired - run /kolbroadcast again.")
+        except Exception: pass
+        return
+    draft = si.get("draft") or {}
+    recipients = si.get("recipients", []) or []
+    no_owner = si.get("no_owner", []) or []
+    is_media = bool(si.get("is_media"))
+    if not draft or not recipients:
+        owner_edit_state[uid] = {"state": None}
+        try: await query.edit_message_text("⚠️ Draft not found - run /kolbroadcast again.")
+        except Exception: pass
+        return
+    owner_edit_state[uid] = {"state": None}
+    try:
+        await query.edit_message_text(f"⏳ Sending to {len(recipients)} KOL owners...")
+    except Exception:
+        pass
+    ok, fail, blocked, sent_messages = await _kolbroadcast_execute(
+        context, draft, recipients, status_msg=query.message)
+    bid = record_broadcast(sent_messages, is_media=is_media)
+    no_owner_note = ""
+    if no_owner:
+        shown_no = ", ".join("@" + _display_handle(c) for c in no_owner[:10])
+        more = f" and {len(no_owner) - 10} more" if len(no_owner) > 10 else ""
+        no_owner_note = f"\n⚠️ No owner found (skipped): {shown_no}{more}"
+    summary = (
+        f"📢 <b>KOL Broadcast Done</b> (ID: <code>{bid}</code>)\n"
+        f"✅ Sent: {ok} | 🚫 Blocked / never started the bot: {blocked} | ❌ Failed: {fail}"
+        f"{no_owner_note}\n\n"
+        f"If something is wrong:\n"
+        f"<code>/editbroadcast {bid}</code> - edit in every DM (same text for all)\n"
+        f"<code>/deletebroadcast {bid}</code> - delete from every DM\n"
+        f"<code>/pinbroadcast {bid}</code> - pin in every DM\n"
+        f"(You can also run these without an ID - the latest broadcast is used.)"
+    )
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("📌 Pin", callback_data=f"kbc:pin:{bid}")]])
+    try:
+        await query.edit_message_text(summary, parse_mode="HTML", reply_markup=kb)
+    except Exception:
+        try:
+            await context.bot.send_message(uid, summary, parse_mode="HTML", reply_markup=kb)
+        except Exception as e:
+            logger.warning(f"KOL broadcast done summary failed: {e}")
+
+
+
+async def _kbc_confirm_send_msg(msg, context):
+    # KOLCAST_TEXTSEND_NOV30: same send as the Send button, but triggered
+    # by typing "send". Uses msg.reply_text (no callback query to edit).
+    uid = msg.from_user.id if msg.from_user else None
+    si = owner_edit_state.get(uid, {}) or {}
+    if si.get("state") != ST_KOLBROADCAST_PREVIEW:
+        await msg.reply_text("⚠️ Preview expired - run /kolbroadcast again.")
+        return
+    draft = si.get("draft") or {}
+    recipients = si.get("recipients", []) or []
+    no_owner = si.get("no_owner", []) or []
+    is_media = bool(si.get("is_media"))
+    if not draft or not recipients:
+        owner_edit_state[uid] = {"state": None}
+        await msg.reply_text("⚠️ Draft not found - run /kolbroadcast again.")
+        return
+    owner_edit_state[uid] = {"state": None}
+    status = None
+    try:
+        status = await msg.reply_text(f"⏳ Sending to {len(recipients)} KOL owners...")
+    except Exception:
+        pass
+    ok, fail, blocked, sent_messages = await _kolbroadcast_execute(
+        context, draft, recipients, status_msg=status)
+    bid = record_broadcast(sent_messages, is_media=is_media)
+    no_owner_note = ""
+    if no_owner:
+        shown_no = ", ".join("@" + _display_handle(c) for c in no_owner[:10])
+        more = f" and {len(no_owner) - 10} more" if len(no_owner) > 10 else ""
+        no_owner_note = f"\n⚠️ No owner found (skipped): {shown_no}{more}"
+    summary = (
+        f"📢 <b>KOL Broadcast Done</b> (ID: <code>{bid}</code>)\n"
+        f"✅ Sent: {ok} | 🚫 Blocked / never started the bot: {blocked} | ❌ Failed: {fail}"
+        f"{no_owner_note}\n\n"
+        f"If something is wrong:\n"
+        f"<code>/editbroadcast {bid}</code> - edit in every DM (same text for all)\n"
+        f"<code>/deletebroadcast {bid}</code> - delete from every DM\n"
+        f"<code>/pinbroadcast {bid}</code> - pin in every DM\n"
+        f"(You can also run these without an ID - the latest broadcast is used.)"
+    )
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("📌 Pin", callback_data=f"kbc:pin:{bid}")]])
+    try:
+        await msg.reply_text(summary, parse_mode="HTML", reply_markup=kb)
+    except Exception as e:
+        logger.warning(f"KOL broadcast done summary failed: {e}")
+
+
+async def cb_kolbroadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # KOL broadcast preview / pin callbacks (callback_data "kbc:...").
+    # Owner-only. kbc:send / kbc:rewrite / kbc:cancel / kbc:pin:<bid>.
+    query = update.callback_query
+    uid = query.from_user.id if query.from_user else None
+    data = query.data or ""
+    if uid not in OWNER_IDS:
+        try: await query.answer("Owner only.", show_alert=True)
+        except Exception: pass
+        return
+    try: await query.answer()
+    except Exception: pass
+    if data == "kbc:send":
+        await _kbc_confirm_send(query, context)
+        return
+    if data == "kbc:rewrite":
+        si = owner_edit_state.get(uid, {}) or {}
+        if si.get("state") != ST_KOLBROADCAST_PREVIEW:
+            try: await query.edit_message_text("⚠️ Preview expired - run /kolbroadcast again.")
+            except Exception: pass
+            return
+        owner_edit_state[uid] = {"state": ST_KOLBROADCAST_MSG,
+                                 "kol_channels": si.get("kol_channels"),
+                                 "kol_custom": si.get("kol_custom"),
+                                 "kol_unknown": si.get("kol_unknown", [])}
+        try:
+            await query.edit_message_text(
+                "✏️ <b>Rewrite</b>\n\nSend the new template message (text, photo, or video with caption).\n\n"
+                "Use <code>{Username}</code> for the owner's username and "
+                "<code>{Channel}</code> for the channel name.",
+                parse_mode="HTML")
+        except Exception:
+            pass
+        return
+    if data == "kbc:cancel":
+        owner_edit_state[uid] = {"state": None}
+        try: await query.edit_message_text("❌ Cancelled - nothing was sent.")
+        except Exception: pass
+        return
+    if data.startswith("kbc:pin:"):
+        bid = data.split(":", 2)[2].strip()
+        ok, fail, total = await _broadcast_pin_all(context, bid)
+        if total < 0:
+            try: await query.edit_message_text(f"⚠️ Broadcast {bid} not found - check /listbroadcasts.")
+            except Exception: pass
+            return
+        try:
+            await query.edit_message_text(
+                f"📌 <b>Broadcast {bid} Pinned</b>\n"
+                f"✅ Pinned: {ok} | ⚠️ Could not pin (deleted/blocked): {fail}",
+                parse_mode="HTML")
+        except Exception:
+            pass
+        return
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id if update.effective_user else None
     msg = update.message
@@ -998,6 +1439,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
     # Bot is DM-only — ignore groups/lounges entirely (custom commands ke ilawa)
     if not _is_private_update(update): return
+
+    # ── DM Alert Settings: Add Channel flow (DM_ALERT_SETTINGS3_NOV25) ─────
+    # The user tapped "Add Channel" in the DM Alert picker; their next
+    # message is the channel username (same pattern as the skipcall flow).
+    if context.user_data.get("dmset_add_channel"):
+        if msg.text and await dmset_on_add_channel_text(update, context):
+            return
+    # DM_ALERT_SETTINGS4_NOV25: same hook for the Channel Alerts picker.
+    if context.user_data.get("chalert_add_channel"):
+        if msg.text and await chalert_on_add_channel_text(update, context):
+            return
 
     # ── Button wizards (missed call / X fix / buy bot) ───────────────────────
     if uid in wizard_state:
@@ -1589,6 +2041,72 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await _broadcast_show_preview(context, uid, draft, len(targets))
             return
 
+
+        elif state == ST_KOLBROADCAST_MSG:
+            # KOL_BROADCAST_NOV25: owner sent the template - resolve the
+            # channel owners first (linked owner, else channel creator),
+            # then show a preview rendered for the first recipient.
+            # Nothing is sent to owners until "Send" is tapped.
+            draft = _broadcast_draft_from_msg(msg)
+            status = None
+            try:
+                status = await msg.reply_text("⏳ Resolving channel owners...")
+            except Exception:
+                pass
+            recipients, no_owner = await _kol_resolve_recipients(context, si.get("kol_channels"))
+            if status is not None:
+                try: await status.delete()
+                except Exception: pass
+            if not recipients:
+                owner_edit_state[uid] = {"state": None}
+                no_txt = ""
+                if no_owner:
+                    no_txt = "\n\nNo owner found for: " + ", ".join("@" + _display_handle(c) for c in no_owner[:10])
+                await msg.reply_text(
+                    "⚠️ No channel owners found - nothing to send." + no_txt +
+                    "\n\nCheck that the channels are tracked and the bot is admin in them, then try again.",
+                    parse_mode="HTML")
+                return
+            owner_edit_state[uid] = {"state": ST_KOLBROADCAST_PREVIEW,
+                                     "draft": draft,
+                                     "recipients": recipients,
+                                     "no_owner": no_owner,
+                                     "is_media": bool(msg.photo or msg.video),
+                                     "kol_channels": si.get("kol_channels"),
+                                     "kol_custom": si.get("kol_custom"),
+                                     "kol_unknown": si.get("kol_unknown", [])}
+            await _kolbroadcast_show_preview(context, uid, draft, recipients, no_owner)
+            return
+
+        elif state == ST_KOLBROADCAST_PREVIEW:
+            # KOLCAST_TEXTSEND_NOV30: accept typed send / cancel / rewrite
+            # too (the buttons were not visible, so typing "send" looped
+            # forever). Any other text re-shows the note WITH the buttons.
+            _t = (msg.text or "").strip().lower()
+            if _t == "send":
+                await _kbc_confirm_send_msg(msg, context); return
+            if _t == "cancel":
+                owner_edit_state[uid] = {"state": None}
+                await msg.reply_text("❌ Cancelled - nothing was sent."); return
+            if _t == "rewrite":
+                _si = owner_edit_state.get(uid, {}) or {}
+                owner_edit_state[uid] = {"state": ST_KOLBROADCAST_MSG,
+                                         "kol_channels": _si.get("kol_channels"),
+                                         "kol_custom": _si.get("kol_custom"),
+                                         "kol_unknown": _si.get("kol_unknown", [])}
+                await msg.reply_text(
+                    "✏️ <b>Rewrite</b>\n\nSend the new template message (text, photo, or video with caption).\n\n"
+                    "Use <code>{Username}</code> for the owner's username and "
+                    "<code>{Channel}</code> for the channel name.",
+                    parse_mode="HTML"); return
+            await msg.reply_text(
+                "👀 Preview is open - nothing has been sent yet.\n\n"
+                "Use the buttons below, or just type <b>send</b>:\n"
+                "✅ <b>Send</b> - send to all KOL owners\n"
+                "✏️ <b>Rewrite</b> - write a new template\n"
+                "❌ <b>Cancel</b> - send nothing",
+                parse_mode="HTML", reply_markup=_kolbroadcast_preview_kb()); return
+
         elif state == ST_EDIT_BROADCAST_MSG:
             bid = si.get("broadcast_id")
             owner_edit_state[uid] = {"state": None}
@@ -2156,8 +2674,8 @@ async def post_init(application: Application):
         BotCommand("command",   "Command Center"),
         BotCommand("ask",       "Ask the AI helper a question"),
         BotCommand("history",   "Call history of a KOL channel"),
-        BotCommand("linkme",    "Link your channel for alerts"),
-        BotCommand("linksmart", "Link your channel for solid alerts only"),
+        # DM_ALERT_SETTINGS4_NOV25: /linkme + /linksmart removed - replaced
+        # by the Channel Alerts button in All Commands.
         # /subscribe and /unsubscribe removed from the public "/" menu — they're
         # already reachable via the PS button, so listing them here was redundant.
         # The underlying CommandHandlers stay registered below, so the button
@@ -3548,25 +4066,22 @@ async def _run_fixx(update, context, target_msg, d):
     posted = []
     silent_ms = []
     for ms in targets:
-        res = await send_alert(
-            context.bot, call.get("channel"), call.get("msg_id", 0), ms,
-            call.get("chain", "SOL"), call.get("entry_fmt", "N/A"), cur_fmt,
-            call.get("ca", ""), call.get("symbol", "UNKNOWN"))
-        if res:
-            # "silent" = milestone recorded but not posted (no media for that X)
-            if res != "silent":
-                posted.append(ms)
-            else:
-                silent_ms.append(ms)
-            sent_milestones[call_key].add(ms)
-            await award_points_for_milestone(call.get("channel"), call_key, ms)
-        await asyncio.sleep(1.5)
-    _save_milestones()
+        # XALERTBOT_HANDOFF_NOV26: queue this one level for xalertbot
+        # (type "postx": it seals + awards + posts it). No sleep needed -
+        # xalertbot paces posts itself.
+        try:
+            os.makedirs(os.path.dirname(XALERT_INTAKE_FILE), exist_ok=True)
+            with open(XALERT_INTAKE_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "postx", "call_key": call_key,
+                                    "x_val": ms, "peak_mc": float(peak_mc)}) + "\n")
+            posted.append(ms)
+        except Exception as e:
+            logger.error(f"fixx intake write failed {ms}X: {e}")
     await status.edit_text(
-        f"✅ <b>X Update Posted</b>\n\n@{html.escape(channel)} — "
+        f"✅ <b>X Update Queued</b>\n\n@{html.escape(channel)} — "
         f"{html.escape(str(call.get('symbol','?')))}\n"
         f"Real ratio: <b>{fmt_x(ratio)}</b>\n"
-        f"Posted: <b>{', '.join(str(m) + 'X' for m in posted) or 'none'}</b>"
+        f"Queued for xalertbot: <b>{', '.join(str(m) + 'X' for m in posted) or 'none'}</b>"
         + (f"\nRecorded only (no media set): <b>{', '.join(str(m) + 'X' for m in silent_ms)}</b>"
            if silent_ms else ""),
         parse_mode="HTML")
@@ -4146,16 +4661,18 @@ def main():
     app.add_handler(CommandHandler("grouppost",    cmd_grouppost))
     app.add_handler(CommandHandler("subscribe", cmd_subscribe))
     app.add_handler(CommandHandler("unsubscribe", cmd_unsubscribe))
-    app.add_handler(CommandHandler("linkme",    cmd_linkme))
-    app.add_handler(CommandHandler("linksmart", cmd_linksmart))
+    # DM_ALERT_SETTINGS4_NOV25: /linkme + /linksmart removed - replaced by
+    # the Channel Alerts button in All Commands.
+    app.add_handler(CommandHandler("setchannelmedia", cmd_setchannelmedia))
+    app.add_handler(CommandHandler("clearchannelmedia", cmd_clearchannelmedia))
     app.add_handler(CommandHandler("submit",    cmd_submit))
 
     # Callbacks — specific patterns FIRST, then generic catch-all
     app.add_handler(CallbackQueryHandler(cb_setemoji, pattern=r"^setemoji:"))
     app.add_handler(CallbackQueryHandler(cb_ownerhelp, pattern=r"^oh:"))
-    app.add_handler(CallbackQueryHandler(cb_x_alert_details, pattern=r"^xbtn:"))
     app.add_handler(CallbackQueryHandler(deleted_post_decision_callback, pattern=r"^dpd:"))
     app.add_handler(CallbackQueryHandler(cb_broadcast, pattern=r"^bc:"))
+    app.add_handler(CallbackQueryHandler(cb_kolbroadcast, pattern=r"^kbc:"))  # KOL_BROADCAST_NOV25
     app.add_handler(CallbackQueryHandler(button_callback))
 
     # Owner — userbot
@@ -4234,6 +4751,7 @@ def main():
     app.add_handler(CommandHandler("resetmembercount", cmd_resetmembercount))
     app.add_handler(CommandHandler("resetusers",     cmd_resetusers))
     app.add_handler(CommandHandler("broadcast",      cmd_broadcast))
+    app.add_handler(CommandHandler("kolbroadcast",   cmd_kolbroadcast))  # KOL_BROADCAST_NOV25
     app.add_handler(CommandHandler("mediabroadcast", cmd_mediabroadcast))
     app.add_handler(CommandHandler("editbroadcast",   cmd_editbroadcast))
     app.add_handler(CommandHandler("deletebroadcast", cmd_deletebroadcast))
@@ -4322,10 +4840,7 @@ def main():
     register_most_shared(app)   # /postmostshared + /mostsharedtest + daily auto post
     register_skipcall(app)      # Call Fix top button (skipcall.py)
     register_binance_trending(app)
-    try:
-        register_forward_watch(app)
-    except Exception:
-        pass  # forward_watch optional  # Binance Hot Tokens (binance_trending.py)
+    # RANK_FWD_FIX_NOV25: Forward Watch removed by owner order Nov 25
     register_record_backup(app)  # Record backup to private channel (record_backup.py)  # RB_REG_NOV17  # BN_REG2_NOV17
     register_extras(app)
     app.add_handler(CommandHandler("setxemojis",         cmd_setxemojis))
@@ -4429,6 +4944,8 @@ def main():
     app.add_handler(CommandHandler("listpriority",       cmd_listpriority))
     app.add_handler(CommandHandler("setcommandmedia",    cmd_setcommandmedia))
     app.add_handler(CommandHandler("clearcommandmedia",  cmd_clearcommandmedia))
+    app.add_handler(CommandHandler("setdmmedia",         cmd_setdmmedia))   # DM_ALERT_SETTINGS_NOV25
+    app.add_handler(CommandHandler("cleardmmedia",       cmd_cleardmmedia))  # DM_ALERT_SETTINGS_NOV25
     app.add_handler(CommandHandler("setkolacceptmedia",   cmd_setkolacceptmedia))
     app.add_handler(CommandHandler("clearkolacceptmedia", cmd_clearkolacceptmedia))
     app.add_handler(CommandHandler("setsubmitconfirmmedia",   cmd_setsubmitconfirmmedia))
@@ -4490,7 +5007,7 @@ def main():
                                 name="bulk_lane_watchdog_job",
                                 job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 5})
     app.job_queue.run_repeating(pending_media_job,   interval=15,        first=25)   # release held X alerts once media is uploaded
-    app.job_queue.run_repeating(pending_dip_media_job, interval=15,        first=25)   # DIP_PROFIT_NOV22: release held dip alerts once media is uploaded
+    # DIPBOT_HANDOFF_NOV26: pending_dip_media_job band hai (dip retry ab dipbot karta hai).
     app.job_queue.run_repeating(champion_prerender_job, interval=60,     first=30)   # pre-render champion video bases for calls near a video level  # CHAMPION_VIDEO_FINAL_NOV10  # CPU_FIX_NOV23: 15s -> 60s, a call needs minutes to travel 80% -> 100% of a level
     app.job_queue.run_repeating(check_group_2x_job, interval=60,        first=60,
                                 name="group_2x_job",
@@ -4521,9 +5038,13 @@ def main():
     app.job_queue.run_repeating(backup_job,          interval=int(os.environ.get("BACKUP_INTERVAL_SECONDS", "10800") or 10800), first=60)   # har 3 ghante Telegram backup (env se badal sakte ho)
     app.job_queue.run_repeating(ps_watch_job,         interval=180,       first=120)  # PinkSale: presale end → live X tracking
     app.add_handler(CommandHandler("checkdeleted", cmd_checkdeleted))
-    app.job_queue.run_repeating(deleted_posts_sweep_job, interval=120, first=60,   # backstop: detect deleted caller posts even if the realtime event is missed
+    app.job_queue.run_repeating(deleted_posts_sweep_job, interval=300, first=60,  # SWEEP_INTERVAL_300_DEC01   # backstop: detect deleted caller posts even if the realtime event is missed
                                 name="deleted_posts_sweep_job")
     app.job_queue.run_repeating(userbot_watchdog_job, interval=45,        first=45)   # har 45s: userbot alive check + auto-reconnect (backstop for the immediate _kick_userbot_reconnect)
+    app.job_queue.run_repeating(dipbot_import_job, interval=2, first=5)  # DIP_IMPORT_INTERVAL_DEC02: 1s -> 2s. A media send takes 1-3s, so the 1s tick always overran and the next run was skipped ('maximum number of running instances reached'). 2s still keeps dip alerts fast and the skip rate collapses.
+    app.job_queue.run_repeating(monbot_import_job, interval=2, first=5)  # OUTBOX_INTERVAL_DEC04: 1s -> 2s, run overran its own tick so seals/alerts were skipped  # MONBOT_MODE_NOV24: monbot ki milestones import karo + X alert post karo (1s: local file read cheap hai, X alert fast rehta hai)
+    app.job_queue.run_repeating(xalert_outbox_job, interval=2, first=5)  # OUTBOX_INTERVAL_DEC04: 1s -> 2s, run overran its own tick so seals piled up and xalertbot seal-ack timed out  # XALERTBOT_HANDOFF_NOV26: xalertbot ke outbox records apply karo (seals/posts/points, 1s)
+    app.job_queue.run_repeating(dropbot_import_job, interval=10, first=20)  # DROPBOT_MODE_NOV24: dropbot ki calls import karo (X alerts ke liye)
 
     # Startup: notify owner if userbot not connected
     async def _startup_notify(app_ref):
@@ -4611,7 +5132,10 @@ def main():
         STARTUP_STAGE = "ready"
         logger.info("🟢 BOT_READY — realtime call tracking active")
         asyncio.create_task(_prewarm_media_cache(app_ref.bot))
-        asyncio.create_task(_start_second_userbot(app_ref.bot))
+        # USERBOT2_OFF_NOV25: do not start userbot 2 when disabled (dropbot owns it).
+        import os as _os_ub2off
+        if _os_ub2off.environ.get("DISABLE_USERBOT2", "").strip() != "1":
+            asyncio.create_task(_start_second_userbot(app_ref.bot))
 
         # Start session web generator on port 3002 (proxied via api-server at /api/session)
         try:
