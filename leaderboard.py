@@ -20,6 +20,35 @@ def _ranking_channels():
         seen.add(c.lower()); out.append(c)
     return out
 
+import time as _time_idx
+_CH_IDX = {"n": -1, "t": 0.0, "map": {}}
+
+_CC_IDX = {"t": 0.0, "n": -1, "idx": {}}
+def _calls_of_ch_fast(ch, tc):
+    import time as _t
+    now = _t.time()
+    if now - _CC_IDX["t"] > 3 or _CC_IDX["n"] != len(tc):
+        idx = {}
+        for ck, call in list(tc.items()):
+            idx.setdefault(str(call.get("channel", "")).lower(), []).append((ck, call))
+        _CC_IDX["t"] = now
+        _CC_IDX["n"] = len(tc)
+        _CC_IDX["idx"] = idx
+    return _CC_IDX["idx"].get(str(ch).lower(), [])
+
+def _channel_call_keys(channel):
+    """Channel -> call keys index. Rebuilds when tracked_calls size changes or every 15s."""
+    now = _time_idx.monotonic()
+    n = len(tracked_calls)
+    if n != _CH_IDX["n"] or now - _CH_IDX["t"] > 15:
+        m = {}
+        for k, c in list(tracked_calls.items()):
+            m.setdefault(str(c.get("channel", "")).lower(), []).append(k)
+        _CH_IDX["map"] = m
+        _CH_IDX["n"] = n
+        _CH_IDX["t"] = now
+    return list(_CH_IDX["map"].get(str(channel).lower(), ()))
+
 def champion_total_x(channel, champ_snap=None, excluded_keys=None):
     """Sum each qualifying call's best X (2X + 2X = 4X) for Champions."""
     champ_snap = champ_snap or {}
@@ -27,7 +56,10 @@ def champion_total_x(channel, champ_snap=None, excluded_keys=None):
     total = 0
     best_call_key = None
     best_call_x = 0
-    for call_key, call in tracked_calls.items():
+    for call_key in _channel_call_keys(channel):
+        call = tracked_calls.get(call_key)
+        if call is None:
+            continue
         if call.get("channel", "").lower() != channel.lower() or _is_deleted_blocked(call):
             continue
         # Frozen calls (via /freezecall) must NOT contribute their X to
@@ -276,8 +308,14 @@ async def refresh_channel_calls_live(channel, limit=30, budget=3.0):
 
 
 def _hist_deleted_tag(call):
-    """Short English tag shown in the record for calls whose post was deleted."""
-    return "  🗑 <b>Deleted</b>" if call.get("post_deleted") else ""  # DELETE_DM_VIDEO_NOV16
+    """Short English tag shown in the record for calls whose post was deleted
+    AND the owner confirmed it counts (delete_decision == "no"). Pending
+    (None) or owner-approved ("yes") deletions show NO tag, so the KOL's
+    record stays clean until the owner taps No on the deletion notice.
+    (DELETED_TAG_OWNER_DEC01: aligns the tag with _is_deleted_blocked.)"""
+    if not call.get("post_deleted"):
+        return ""
+    return "  🗑 <b>Deleted</b>" if call.get("delete_decision") == "no" else ""  # DELETED_TAG_OWNER_DEC01
 
 def format_history(channel, calls, is_top=False):
     ch_safe = html.escape(_display_handle(channel))
@@ -963,7 +1001,67 @@ async def _send_preset_video(msg, caption):
         logger.warning(f"preset record video failed, text fallback: {e}")
     return False
 
+# RECORDBOT_MAIN_DEC01: recordbot pre-builds every channel's record into
+# /opt/recordbot/out/<channel>/<view>/ (cap.html + page_N.html + video.mp4
+# + meta.json). Serve it when fresh; fall back to on-demand on any miss.
+RECORDBOT_OUT_DIR = os.environ.get("RECORDBOT_OUT_DIR", "/opt/recordbot/out")
+RECORDBOT_MAX_AGE = 7200  # RECORDBOT_MAXAGE_DEC01 (first cycle ~100min; touch keeps it fresh after)  # seconds - older cache means recordbot is down
+
+
+async def _recordbot_serve(msg, channel, kind, days, wait_msg):
+    """Send a pre-built record from recordbot's cache. True when served."""
+    try:
+        name = kind if kind != "period" else "period_%d" % days
+        vdir = os.path.join(RECORDBOT_OUT_DIR, channel.lower(), name)
+        with open(os.path.join(vdir, "meta.json"), encoding="utf-8") as f:
+            meta = json.load(f)
+        built = datetime.fromisoformat(str(meta["built_at"]).replace("Z", ""))
+        if (datetime.utcnow() - built).total_seconds() > RECORDBOT_MAX_AGE:
+            return False
+        with open(os.path.join(vdir, "cap.html"), encoding="utf-8") as f:
+            cap = f.read()
+        pages = []
+        i = 1
+        while True:
+            p = os.path.join(vdir, "page_%d.html" % i)
+            if not os.path.exists(p):
+                break
+            with open(p, encoding="utf-8") as f:
+                pages.append(f.read())
+            i += 1
+        kb = record_keyboard(channel)
+        video_path = os.path.join(vdir, "video.mp4")
+        video_sent = False
+        if meta.get("has_video") and os.path.exists(video_path):
+            await _wait_clear(wait_msg)
+            try:
+                with open(video_path, "rb") as f:
+                    await msg.reply_video(f, caption=cap, parse_mode="HTML",
+                                          reply_markup=(kb if not pages else None),
+                                          width=1536, height=592, duration=3, supports_streaming=True)
+                video_sent = True
+            except Exception as e:
+                logger.warning(f"recordbot video send @{channel} failed, text fallback: {e}")
+        await _wait_clear(wait_msg)
+        if video_sent:
+            send_pages = pages
+        elif meta.get("has_video"):
+            send_pages = [cap] + pages  # video expected but failed - keep the caption
+        else:
+            send_pages = pages
+        for i, p in enumerate(send_pages):
+            await msg.reply_text(p, parse_mode="HTML",
+                                 reply_markup=(kb if i == len(send_pages) - 1 else None),
+                                 disable_web_page_preview=True)
+        return True
+    except Exception as e:
+        logger.warning(f"recordbot cache miss @{channel} ({kind}): {e}")
+        return False
+
+
 async def send_record(msg, channel, calls, kind="overview", days=0, wait_msg=None):
+    if await _recordbot_serve(msg, channel, kind, days, wait_msg):
+        return
     kb = record_keyboard(channel)
     use = calls if kind == "top" else apply_record_retention(calls)
     head, title, rows = _record_parts(channel, use, kind, days)
@@ -1127,8 +1225,7 @@ def _calc_leaderboard_scores():
             continue   # already a Champion — skip from Leaderboard
         best_x = 1
         best_call_key = None
-        for call_key, call in tracked_calls.items():
-            if call.get("channel","").lower() != ch.lower(): continue
+        for call_key, call in _calls_of_ch_fast(ch, tracked_calls):
             # Frozen calls should not keep contributing their X to the
             # Leaderboard either — same reasoning as Champions above.
             if call.get("frozen"): continue
@@ -1317,7 +1414,7 @@ def build_leaderboard_text(top10=None):
         lines.append(f"🔮 <b>@{html.escape(_display_handle(ch))}</b> 🔮 {x_part}{x_link}")
 
     if not lines:
-        return ("🔮 <b>LEADERBOARD KOLS:</b>\n\n"
+        return ("🔮 <b>WARRIORS ARMY</b>\n\n"
                 "<i>No data yet. Tracking in progress...</i>\n\n"
                 f"🔮 <b>{_leaderboard_countdown_text()}</b>")
 
@@ -1326,7 +1423,7 @@ def build_leaderboard_text(top10=None):
     # the list is simply as long as the number of KOLs that currently
     # qualify (1–10 rows), never padded with placeholders.
 
-    return ("🔮 <b>LEADERBOARD KOLS:</b>\n\n"
+    return ("🔮 <b>WARRIORS ARMY</b>\n\n"
             + "\n".join(lines)
             + f"\n\n🔮 <b>{_leaderboard_countdown_text()}</b>")
 
