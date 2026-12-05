@@ -641,6 +641,61 @@ CHAMP_X_TEXTS = {
         "From @{channel}'s call at {entry} to ${symbol} reaching {current}, that's a full 100X run. The bar is set. Who's ready to raise it?"),
 }
 
+
+_POINTS_FOOT_EMOJI_ID = 6044189703362584375  # trophy before "Points:" (record tail)
+
+
+def _xalert_points_banner_ids(points):
+    """10 banner emoji IDs for this points value, from the shared
+    points_banner_ids.json (same file the record uses). Returns list of 10
+    int IDs, or None when the pack is not configured."""
+    try:
+        import json as _json
+        import os as _os
+        for _p in ("/opt/bot/data/points_banner_ids.json",):
+            try:
+                with open(_p, encoding="utf-8") as _fh:
+                    _d = _json.load(_fh)
+                break
+            except Exception:
+                continue
+        else:
+            return None
+        _fill = [int(_d["fill"][str(p)]) for p in range(10, 101, 10)]
+        _empty = [int(_d["empty"][str(p)]) for p in range(10, 101, 10)]
+        if not (all(_fill) and all(_empty)):
+            return None
+        _n = max(0, min(10, int(points) // 10))
+        return [_fill[i] if i < _n else _empty[i] for i in range(10)]
+    except Exception:
+        return None
+
+
+# DEC05 (owner rule): points + 10 emojis live ONLY in the channel
+# record. X alerts must NOT carry them — tail disabled below.
+def _xalert_points_tail(channel):
+    """VIP_DEC04: 'Points:' + 10 banner emojis tail (same as the record's
+    _points_tail). Bot API renders the <tg-emoji> tags natively; the userbot
+    path converts them to explicit custom-emoji entities via
+    prepare_owner_emojis. Falls back to plain 'N/100' when the banner pack
+    is not configured."""
+    try:
+        pts = min(int(get_channel_points(channel) or 0), POINTS_FOR_CHAMPION)
+    except Exception:
+        pts = 0
+    banner = ""
+    try:
+        ids = _xalert_points_banner_ids(pts)
+        if ids:
+            banner = "".join(f'<tg-emoji emoji-id="{i}">\u0001f539</tg-emoji>' for i in ids)
+    except Exception:
+        banner = ""
+    if not banner:
+        banner = f"{pts}/{POINTS_FOR_CHAMPION}"
+    # DEC05: disabled — points/emojis are record-only.
+    return ""
+
+
 def _champion_x_paragraph(channel, badge, x_val, config=None):
     """Paragraph for a Champion KOL's X alert (2X–99X), else None."""
     try:
@@ -698,23 +753,30 @@ def build_alert(channel, msg_id, x_val, chain, entry_fmt, current_fmt, ca, symbo
     # (full custom templates) and for the legacy auto-wrap path below.
     if badge is None:
         badge = _cached_badge(channel)  # BADGE_FRESH_NOV18
+    # VIP_DEC04: rank number as TEXT. The trailing custom-emoji rank glyph
+    # alone does not show in copied text / all clients (user: "Rank # \U0001f52e").
+    try:
+        _rank_num = int((badge or {}).get("rank") or 0)
+    except (TypeError, ValueError):
+        _rank_num = 0
+    _rank_suffix = f"#{_rank_num}" if _rank_num > 0 else "# \U0001f52e"
     badge_html = ""
     _champ_badge_line = ""
     _lead_badge_line = ""
     if badge:
         if badge["type"] == "leaderboard":
             if x_style:
-                _lead_badge_line = f'🔮 <b><a href="https://t.me/WizardScan/136">LEAD KOL</a></b> - Rank # 🔮'
+                _lead_badge_line = f'🔮 <b><a href="https://t.me/WizardScan/136">WARRIOR</a></b> - Rank {_rank_suffix}'
             else:
-                badge_html = f' <b><a href="https://t.me/WizardScan/136">LEAD KOL</a></b> - Rank # 🔮'
+                badge_html = f' <b><a href="https://t.me/WizardScan/136">WARRIOR</a></b> - Rank {_rank_suffix}'
         else:
             # Champion KOL: X alert me badge ab post ke END me alag line par jata hai
             # (links ke neeche 1 khali line, phir "🔮 CHAMP KOL - Rank # 🔮").
             _cw = "https://t.me/WizardScan/134"   # Champion KOL badge link (website link hata diya)
             if x_style:
-                _champ_badge_line = f'🔮 <b><a href="{_cw}">CHAMP KOL</a></b> - Rank # 🔮'
+                _champ_badge_line = f'🔮 <b><a href="{_cw}">CHAMP KOL</a></b> - Rank {_rank_suffix}'
             else:
-                badge_html = f' <b><a href="{_cw}">CHAMP KOL</a></b> - Rank # 🔮'
+                badge_html = f' <b><a href="{_cw}">CHAMP KOL</a></b> - Rank {_rank_suffix}'
 
     _is_full = False
     if x_style:
@@ -754,7 +816,8 @@ def build_alert(channel, msg_id, x_val, chain, entry_fmt, current_fmt, ca, symbo
     twitter_link = _x_alert_twitter_link(channel)
     trade_link   = _x_alert_trade_link(ca)
     dex_link     = _x_alert_dex_link(ca, chain) or "https://dexscreener.com"
-    details_link = f"{BOT_LINK}?start=details_{_register_xalert_details(channel, ca, x_val)}" if ca else f"{BOT_LINK}?start=details"
+    details_link = f"{BOT_LINK}?start=details_{_register_xalert_details(channel, ca, x_val, symbol=symbol)}" if ca else ""
+
     dev_link     = WIZARD_DEV_LINK
     kwargs = dict(channel=_display_handle(channel), x=x_val, symbol=(symbol or "TOKEN").upper(), chain=str(chain or "SOL").upper(),
                   entry=_mc_no_label(entry_fmt), current=_mc_no_label(current_fmt), ca=ca,
@@ -795,7 +858,7 @@ def build_alert(channel, msg_id, x_val, chain, entry_fmt, current_fmt, ca, symbo
                 links_block = (
                     f'🔮<a href="{caller_link}">Caller</a>  '
                     f'🔮<a href="{dex_link}">Chart Link</a>  '
-                    f'🔮<a href="{details_link}">Details</a>'
+                    + (f'🔮<a href="{details_link}">Details</a>' if details_link else '')
                 )
             else:
                 links_block = (
@@ -803,8 +866,8 @@ def build_alert(channel, msg_id, x_val, chain, entry_fmt, current_fmt, ca, symbo
                     f'🔮<a href="{twitter_link}">Twitter</a>  '
                     f'🔮<a href="{trade_link}">Trade</a>\n'
                     f'🔮<a href="{dex_link}">DEX</a>      '
-                    f'🔮<a href="{details_link}">Details</a>   '
-                    f'🔮<a href="{dev_link}">DEV</a>'
+                    + (f'🔮<a href="{details_link}">Details</a>   ' if details_link else '')
+                    + f'🔮<a href="{dev_link}">DEV</a>'
                 )
             _t = CHAMP_X_TEXTS.get(int(x_val))
             if _t:
@@ -820,12 +883,18 @@ def build_alert(channel, msg_id, x_val, chain, entry_fmt, current_fmt, ca, symbo
                     f"{links_block}")
         # 🏆 Champion KOL badge — post ke aakhir me (links ke neeche 2 khali
         # lines, phir 3rd line par badge). LEAD KOL badge stays 1 blank line.
+        # DEC05: no points tail in X alerts (record-only). Full templates
+        # (_is_full) are left exactly as typed.
+        _pts_tail = ""  # DEC05: points/emojis are record-only, never in X alerts
+        if "Points:" in text:
+            _pts_tail = ""
         if _champ_badge_line and "CHAMP KOL" not in text:
-            text += "\n\n\n" + _champ_badge_line
-        elif _lead_badge_line and "LEAD KOL" not in text:
-            text += "\n\n" + _lead_badge_line
+            text += (_pts_tail + "\n\n" if _pts_tail else "\n\n\n") + _champ_badge_line
+        elif _lead_badge_line and "WARRIOR" not in text:
+            text += (_pts_tail + "\n" if _pts_tail else "\n\n") + _lead_badge_line
     elif badge_html:
         text += badge_html
+        # DEC05: no points tail in X alerts (record-only)
 
     # Append owner-configured extra post links
     extra_links = config.get("extra_post_links", [])
@@ -846,6 +915,11 @@ def build_alert(channel, msg_id, x_val, chain, entry_fmt, current_fmt, ca, symbo
                     text += f'\n\n🔮 <a href="{promo["url"]}">{html.escape(promo["text"])}</a>'
             except Exception:
                 pass
+
+    # DEC04: no CA means no Details link - strip any empty Details anchor
+    # a full template may have rendered from the {details_link} placeholder.
+    if not details_link:
+        text = text.replace('🔮<a href="">Details</a>', '').replace('<a href="">Details</a>', '')
 
     return text
 
@@ -895,14 +969,14 @@ def _x_alert_dex_link(ca, chain):
     return f"https://dexscreener.com/{path}/{ca}"
 
 def build_x_alert_keyboard(channel, msg_id, ca, chain, x_val=None):
-    """Caller/Twitter/Trade/DEX/Details/DEV ab inline KEYBOARD buttons nahi hain —
-    ye 6 links ab build_alert() ke andar hi post TEXT me 🔮 emoji ke saath render
-    hote hain (Telegram button labels premium emoji support nahi karte, is liye
-    text hi sahi jagah hai). Ye function ab sirf owner ke /addbutton wale
-    milestone-specific extra buttons (agar hon) return karta hai."""
+    """Caller/Twitter/Trade/DEX/Details/DEV are NOT inline keyboard
+    buttons - those 6 links render inside the post TEXT (Telegram
+    button labels do not support premium emoji, so text is the
+    right place). This function only returns the owner's
+    /addbutton milestone-specific extra buttons, if any."""
     rows = []
     if x_val is not None:
-        extra = load_config().get("milestone_buttons", {}).get(str(x_val), [])
+        extra = (load_config().get("milestone_buttons") or {}).get(str(x_val), [])
         for b in extra:
             if b.get("text") and b.get("url"):
                 rows.append([InlineKeyboardButton(b["text"], url=b["url"])])
@@ -1038,15 +1112,12 @@ def build_wizrad_intelligence_text(call: dict, x_val=None, subscribers: int = 0)
         f'{_wtge("footer","🐳")} <b>Wizard Scan — Tracking Winners</b>'
     )
 
-async def cb_x_alert_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Details button filhal khali hai — sirf ek chhota notice."""
-    try:
-        await update.callback_query.answer("📄 Details soon.", show_alert=False)
-    except Exception:
-        pass
+# DEC04: orphan cb_x_alert_details stub removed - no post ever
+# creates an xbtn: callback button, and the handler only
+# answered 'Details soon.'
 
 def build_milestone_keyboard(x_val):
-    buttons = load_config().get("milestone_buttons",{}).get(str(x_val),[])
+    buttons = (load_config().get("milestone_buttons") or {}).get(str(x_val),[])
     if not buttons: return None
     rows = [[InlineKeyboardButton(b["text"], url=b["url"])] for b in buttons if b.get("text") and b.get("url")]
     return InlineKeyboardMarkup(rows) if rows else None
@@ -1634,10 +1705,9 @@ async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, curren
                     _bp = _cand
             except Exception:
                 _bp = None
-            path = await champion_video.champion_alert_video(
-                channel=channel, x_val=x_val, chain=chain, entry_fmt=entry_fmt,
-                cur_fmt=current_fmt, ca=ca, symbol=symbol, stats=stats,
-                avatar_path=avatar, base_path=_bp)
+            # VIDEOBOT_HANDOFF_NOV26: final video renders in videobot.
+            path = await _vb_champ_final(
+                channel, x_val, chain, entry_fmt, current_fmt, ca, symbol, stats, avatar)
         elif x_val == 20:
             entry_mc = champion_video._parse_mc(entry_fmt)
             now_mc = champion_video._parse_mc(current_fmt)
@@ -1666,8 +1736,9 @@ async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, curren
                        points=stats.get("points", 0), calls=stats.get("calls", 0),
                        win_rate=stats.get("win_rate", "0%"), avatar_path=avatar,
                        out_path=out_path, crf=18, preset="veryfast", base_path=_bp)
-            path = await asyncio.to_thread(
-                champion_rocket_neon.build_rocket_video, **_kw)
+            # VIDEOBOT_HANDOFF_NOV26: final video renders in videobot.
+            path = await _vb_champ_final(
+                channel, x_val, chain, entry_fmt, current_fmt, ca, symbol, stats, avatar)
         elif x_val == 30:
             entry_mc = champion_video._parse_mc(entry_fmt)
             now_mc = champion_video._parse_mc(current_fmt)
@@ -1696,8 +1767,9 @@ async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, curren
                        points=stats.get("points", 0), calls=stats.get("calls", 0),
                        win_rate=stats.get("win_rate", "0%"), avatar_path=avatar,
                        out_path=out_path, crf=18, preset="veryfast", base_path=_bp)
-            path = await asyncio.to_thread(
-                champion_cyberhud_orange.build_cyber_video, entry="slam", **_kw)
+            # VIDEOBOT_HANDOFF_NOV26: final video renders in videobot.
+            path = await _vb_champ_final(
+                channel, x_val, chain, entry_fmt, current_fmt, ca, symbol, stats, avatar)
         elif x_val in CHAMPION_VIDEO_LEVELS and x_val >= 40:
             # # CHAMPION_TRIO_ROUTING_NOV11: green trio renderer.
             # 40 matrix green, 50 orbit green, 60 area purple,
@@ -1743,8 +1815,9 @@ async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, curren
                        points=stats.get("points", 0), calls=stats.get("calls", 0),
                        win_rate=stats.get("win_rate", "0%"), avatar_path=avatar,
                        out_path=out_path, crf=18, preset="veryfast", base_path=_bp)
-            path = await asyncio.to_thread(
-                champion_green_trio.build_green_video, **_kw)
+            # VIDEOBOT_HANDOFF_NOV26: final video renders in videobot.
+            path = await _vb_champ_final(
+                channel, x_val, chain, entry_fmt, current_fmt, ca, symbol, stats, avatar)
         else:
             return False, None, False
     except Exception as e:
@@ -2372,8 +2445,240 @@ def _smart_link_milestone_qualifies(x_val) -> bool:
         return True
     return int(round(xv)) in SMART_LINK_MILESTONES
 
+# ── DM Alert Settings prefs (DM_ALERT_SETTINGS_NOV25) ───────────────────────
+# Per-user X-alert level choice, saved in data/dm_alert_prefs.json:
+# {"<uid>": {"x": "all"|"standard"|"major"|"disable"}}. Default (no saved
+# choice) is "all", so users who never open settings keep today's behaviour.
+DM_ALERT_PREFS_FILE = _dp("dm_alert_prefs.json")
+DM_ALERT_X_STANDARD_LEVELS = [2, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55,
+                              60, 65, 70, 75, 80, 85, 90, 95, 100, 150, 200,
+                              250, 300, 500, 600, 700, 800, 900, 1000]
+DM_ALERT_X_MAJOR_LEVELS = [2, 10, 20, 50, 100, 200, 300, 500, 1000]
+
+
+def _dm_alert_prefs_load():
+    try:
+        d = load_json(DM_ALERT_PREFS_FILE, {})
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _dm_alert_prefs_save(prefs):
+    try:
+        save_json(DM_ALERT_PREFS_FILE, prefs)
+    except Exception as e:
+        logger.error(f"dm_alert_prefs save failed: {e}")
+
+
+def _dm_alert_choice(rec, key, channel):
+    # Read one level choice ('x' or 'dip') from a user's prefs record.
+    # New shape: {"<channel>": {"x": ..., "dip": ...}}. Old shape {"x": ...,
+    # "dip": ...} (no channel key) is the default for every channel, so
+    # choices saved before channel selection keep working everywhere.
+    try:
+        if not isinstance(rec, dict):
+            return "all"
+        if channel:
+            ch = str(channel).lstrip("@").lower()
+            c = rec.get(ch)
+            if isinstance(c, dict) and c.get(key):
+                v = str(c.get(key)).lower()
+                if v in ("all", "standard", "major", "disable"):
+                    return v
+        v = str(rec.get(key) or "all").lower()
+        return v if v in ("all", "standard", "major", "disable") else "all"
+    except Exception:
+        return "all"
+
+
+def dm_alert_x_choice(uid, channel=None):
+    try:
+        rec = _dm_alert_prefs_load().get(str(int(uid)), {}) or {}
+        return _dm_alert_choice(rec, "x", channel)
+    except Exception:
+        return 'all'
+
+
+def _dm_alert_set_key(uid, channel, key, choice):
+    # Save one level choice, per user per channel. channel=None keeps the
+    # old per-user shape (used by legacy buttons without a channel).
+    choice = str(choice or "all").lower()
+    if choice not in ("all", "standard", "major", "disable"):
+        choice = "all"
+    prefs = _dm_alert_prefs_load()
+    try:
+        rec = prefs.get(str(int(uid))) or {}
+    except Exception:
+        rec = {}
+    if not isinstance(rec, dict):
+        rec = {}
+    if channel:
+        ch = str(channel).lstrip("@").lower()
+        c = rec.get(ch)
+        if not isinstance(c, dict):
+            c = {}
+        c[key] = choice
+        rec[ch] = c
+    else:
+        rec[key] = choice
+    prefs[str(int(uid))] = rec
+    _dm_alert_prefs_save(prefs)
+    return choice
+
+
+def dm_alert_x_set(uid, channel, choice):
+    return _dm_alert_set_key(uid, channel, "x", choice)
+
+
+def _dm_alert_x_allows(uid, channel, x_val):
+    try:
+        choice = dm_alert_x_choice(uid, channel)
+        if choice == "all":
+            return True
+        if choice == "disable":
+            return False
+        x = int(x_val)
+        if choice == "standard":
+            return x in DM_ALERT_X_STANDARD_LEVELS
+        if choice == "major":
+            return x in DM_ALERT_X_MAJOR_LEVELS
+        return True
+    except Exception:
+        return True
+
+
+# ── DM Alert Settings dip prefs (DM_ALERT_SETTINGS2_NOV25) ─────────────────
+# Per-user Dip-alert level choice, saved in the SAME data/dm_alert_prefs.json:
+# {"<uid>": {"x": ..., "dip": "all"|"standard"|"major"|"disable"}}.
+# Default (no saved dip choice) is "all", so users who never open settings
+# keep today's behaviour. Standard = dip milestones 2-10, 15-50 step 5,
+# 60-100 step 10, 150, 200, 250, 500, 1000, 1500, then every +500.
+# Major = 2, 10, 20, 30, 50, 100, 200, 300, 500, 1000, then every +500.
+DM_ALERT_DIP_STANDARD_LEVELS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30,
+                                35, 40, 45, 50, 60, 70, 80, 90, 100, 150,
+                                200, 250, 500, 1000, 1500]
+DM_ALERT_DIP_MAJOR_LEVELS = [2, 10, 20, 30, 50, 100, 200, 300, 500, 1000]
+
+
+def dm_alert_dip_choice(uid, channel=None):
+    try:
+        rec = _dm_alert_prefs_load().get(str(int(uid)), {}) or {}
+        return _dm_alert_choice(rec, "dip", channel)
+    except Exception:
+        return 'all'
+
+
+def dm_alert_dip_set(uid, channel, choice):
+    return _dm_alert_set_key(uid, channel, "dip", choice)
+
+
+def _dm_alert_dip_allows(uid, channel, x_val):
+    try:
+        choice = dm_alert_dip_choice(uid, channel)
+        if choice == "all":
+            return True
+        if choice == "disable":
+            return False
+        x = int(x_val)
+        if choice == "standard":
+            return x in DM_ALERT_DIP_STANDARD_LEVELS or (x > 1500 and (x - 1500) % 500 == 0)
+        if choice == "major":
+            return x in DM_ALERT_DIP_MAJOR_LEVELS or (x > 1500 and (x - 1500) % 500 == 0)
+        return True
+    except Exception:
+        return True
+
+
+# ── Channel Alert prefs (DM_ALERT_SETTINGS4_NOV25) ─────────────────────
+# Same file as the DM prefs (data/dm_alert_prefs.json), top-level
+# "channel" key: {"channel": {"<channel>": {"x": ..., "dip": ...}}}.
+# Channel-level, NOT per user: the channel's own setting, set by whoever
+# opens Channel Alerts for it. Default all, so nothing changes until a
+# channel owner sets a choice. Reuses the DM level sets
+# (DM_ALERT_X_STANDARD_LEVELS / DM_ALERT_X_MAJOR_LEVELS and the DIP sets)
+# and the DM prefs load/save (_dm_alert_prefs_load/_dm_alert_prefs_save),
+# so the channel key lives in the same file as the DM prefs.
+def channel_alert_x_choice(channel):
+    if not channel:
+        return "all"
+    try:
+        prefs = (_dm_alert_prefs_load() or {}).get("channel", {})
+        return str((prefs.get(str(channel).lstrip("@").lower()) or {}).get("x", "all")).lower()
+    except Exception:
+        return "all"
+
+
+def channel_alert_dip_choice(channel):
+    if not channel:
+        return "all"
+    try:
+        prefs = (_dm_alert_prefs_load() or {}).get("channel", {})
+        return str((prefs.get(str(channel).lstrip("@").lower()) or {}).get("dip", "all")).lower()
+    except Exception:
+        return "all"
+
+
+def channel_alert_x_set(channel, choice):
+    if not channel:
+        # DEC04: was a silent no-op (button tap saved nothing, no feedback).
+        logger.warning("channel_alert_x_set called with channel=None - not saved")
+        return
+    prefs = _dm_alert_prefs_load() or {}
+    ch = prefs.setdefault("channel", {})
+    ent = ch.setdefault(str(channel).lstrip("@").lower(), {})
+    ent["x"] = choice
+    _dm_alert_prefs_save(prefs)
+
+
+def channel_alert_dip_set(channel, choice):
+    if not channel:
+        # DEC04: was a silent no-op (button tap saved nothing, no feedback).
+        logger.warning("channel_alert_dip_set called with channel=None - not saved")
+        return
+    prefs = _dm_alert_prefs_load() or {}
+    ch = prefs.setdefault("channel", {})
+    ent = ch.setdefault(str(channel).lstrip("@").lower(), {})
+    ent["dip"] = choice
+    _dm_alert_prefs_save(prefs)
+
+
+def channel_alert_x_allows(channel, x_val):
+    ch = channel_alert_x_choice(channel)
+    if ch == "all":
+        return True
+    if ch == "disable":
+        return False
+    try:
+        xv = float(x_val)
+    except Exception:
+        return True
+    if ch == "standard":
+        return xv in DM_ALERT_X_STANDARD_LEVELS
+    if ch == "major":
+        return xv in DM_ALERT_X_MAJOR_LEVELS
+    return True
+
+
+def channel_alert_dip_allows(channel, x_val):
+    ch = channel_alert_dip_choice(channel)
+    if ch == "all":
+        return True
+    if ch == "disable":
+        return False
+    try:
+        xv = float(x_val)
+    except Exception:
+        return True
+    if ch == "standard":
+        return xv in DM_ALERT_DIP_STANDARD_LEVELS
+    if ch == "major":
+        return xv in DM_ALERT_DIP_MAJOR_LEVELS
+    return True
+
+
 async def _forward_alert_recipients(bot, channel, x_val, wizard_post_id):
-    return  # STOP_FORWARD_NOV23: DM alerts + channel forwards paused by owner
+    # FORWARD_ON_NOV25: DM alerts + channel forwards re-enabled by owner
     """Forward the already-published WizardScan post without rebuilding it.
 
     Forwarding preserves Telegram's premium custom-emoji entities.  All
@@ -2394,29 +2699,49 @@ async def _forward_alert_recipients(bot, channel, x_val, wizard_post_id):
             if str(kol_ch).lstrip("@").lower() != channel_key:
                 continue
             # /linkme stores a plain "@channel" string (forward everything).
-            # /linksmart stores {"target": "@channel", "mode": "smart"} so
-            # only the milestones in SMART_LINK_MILESTONES get forwarded.
+            # DM_ALERT_SETTINGS4_NOV25: /linksmart's "smart" tier gate is
+            # retired (the channel's Channel Alert choice is now the single
+            # source of truth). /linkme stores a plain "@channel" string,
+            # /linksmart stores {"target": "@channel", "mode": "smart"} -
+            # both are read the same way now.
             if isinstance(link_val, dict):
                 target = link_val.get("target")
-                mode   = link_val.get("mode", "full")
             else:
                 target = link_val
-                mode   = "full"
             if not target:
                 continue
-            if mode == "smart" and not _smart_link_milestone_qualifies(x_val):
+            # DMFWD_SCOPE_DEC03: never forward a channel's alert to a
+            # DIFFERENT channel owned by someone else. Only self or a
+            # target owned by the SAME owner as the source channel.
+            _tgt_key = str(target).lstrip("@").lower()
+            if _tgt_key != channel_key:
+                _tgt_owner = None
+                try:
+                    _tgt_owner = load_kol_owners().get(_tgt_key)
+                    _tgt_owner = int(_tgt_owner) if _tgt_owner is not None else None
+                except (TypeError, ValueError):
+                    _tgt_owner = None
+                if owner_id is None or _tgt_owner != owner_id:
+                    logger.warning(
+                        f"Cross-channel forward BLOCKED @{channel_key} {x_val}X -> "
+                        f"@{_tgt_key} (target owner {_tgt_owner} != source owner {owner_id})")
+                    continue
+            if not channel_alert_x_allows(_tgt_key, x_val):
                 continue
             destinations.append((target, f"({x_val}X linked)"))
 
         # Auto-forward to the KOL's own channel, if bot has admin rights.
-        try:
-            await _auto_forward_to_own_channel(
-                bot, channel_key, wizard_post_id,
-                already_linked={
-                    str(k).lstrip("@").lower() for k in linked.keys()
-                })
-        except Exception as e:
-            logger.warning(f"auto self-forward failed @{channel_key}: {e}")
+        # DM_ALERT_SETTINGS4_NOV25: gated by the channel's Channel Alert
+        # choice (default all, so nothing changes until a choice is set).
+        if channel_alert_x_allows(channel_key, x_val):
+            try:
+                await _auto_forward_to_own_channel(
+                    bot, channel_key, wizard_post_id,
+                    already_linked={
+                        str(k).lstrip("@").lower() for k in linked.keys()
+                    })
+            except Exception as e:
+                logger.warning(f"auto self-forward failed @{channel_key}: {e}")
 
         if owner_id:
             destinations.append((owner_id, f"(KOL owner @{channel_key} {x_val}X)"))
@@ -2450,6 +2775,12 @@ async def _forward_alert_recipients(bot, channel, x_val, wizard_post_id):
                     f"post={wizard_post_id} @{channel_key} {x_val}X")
 
 
+
+        # DM_ALERT_SETTINGS3_NOV25: each DM recipient only gets the X levels
+        # they chose for THIS channel (default all). Channel forwards
+        # (str targets) pass through.
+        destinations = [(c, l) for (c, l) in destinations
+                        if not isinstance(c, int) or _dm_alert_x_allows(c, channel_key, x_val)]
 
         await asyncio.gather(*[_one(chat_id, label) for chat_id, label in destinations],
                              return_exceptions=True)
@@ -3397,15 +3728,19 @@ DIP_CHAIN_EMOJIS = {
     "BNB": 5764915751362240683, "BASE": 5764744949102812568,
     "ARC": 5764807986337817167, "TON": 5764630410914963343,
     "RH": 5764824212724260037,
+    "HYPERLIQUID": 5796227583368504123,
+    "monad": 5796191076146488373,  # MONAD_DIP_DEC01
 }
 DIP_CRYSTAL_EMOJI_ID = 5764995255501857846
 DIP_TEER_EMOJI_ID = 5764885063820910875
 DIP_DEX_EMOJI_ID = 5764841255154491926
 DIP_POSTLINK_EMOJI_ID = 5764705675921858385
 DIP_MILESTONES_BASE = [2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50,
-                       60, 70, 80, 90, 100, 150, 200, 250, 500, 1000, 1500]
+                       60, 70, 80, 90, 100, 150, 200, 250, 300, 400, 500, 600, 700, 800,
+                       900, 1000, 1500]  # DIP_LEVELS_MEDIA_DEC02: 300/400/600/700/800/900
+                       # added - user set dip media for them, so they must alert
 DIP_MAX_X = 10000
-DIP_DEFAULT_THRESHOLD_PCT = 30.0
+DIP_DEFAULT_THRESHOLD_PCT = 30.0  # DIP_FWD_DM_NOV23: min dip 30%  # DIP5099_NOV23: min dip 50%
 DIP_DUST_FLOOR_FRAC = 0.01  # DIP_MAX99_NOV23: max dip 99% (low must stay >= 1% of entry)
 DIP_LOW_CONFIRM_TICKS = 1  # DIPCONFIRM1_NOV23: V-shape lows confirm on first sight
 DIP_RESET_BELOW_FRAC = 0.8
@@ -3523,6 +3858,13 @@ def _dip_plain_len(caption_html):
     return len(_re.sub(r"<[^>]+>", "", caption_html or ""))
 
 
+def pe(emoji_id, fallback):  # DIP_PE_FIX_NOV23: <tg-emoji> helper (was missing in wizu)
+    try:
+        return '<tg-emoji emoji-id="%s">%s</tg-emoji>' % (int(emoji_id), fallback)
+    except (TypeError, ValueError):
+        return fallback
+
+
 def build_dip_caption(call, x_val, cur_mc, include_promo=True):
     import html as _html
     channel = str(call.get("channel") or "")
@@ -3542,21 +3884,29 @@ def build_dip_caption(call, x_val, cur_mc, include_promo=True):
     except (TypeError, ValueError):
         cur_mc = 0.0
     title = dip_title_for_x(x_val)
+    # DIPMC_NOV24: catch-up alerts show the milestone MC, not the current pump MC
+    try:
+        _dl = float(dip_low or 0); _xv = float(x_val)
+        if _dl > 0 and float(cur_mc or 0) > _dl * _xv * 1.15:
+            cur_mc = _dl * _xv
+    except Exception:
+        pass
     chain_e = pe(DIP_CHAIN_EMOJIS.get(chain, DIP_CHAIN_EMOJIS["SOL"]), "🔮")
     crystal_e = pe(DIP_CRYSTAL_EMOJI_ID, "🔮")
     teer_e = pe(DIP_TEER_EMOJI_ID, "🔮")
     post_e = pe(DIP_POSTLINK_EMOJI_ID, "🔮")
     dex_e = pe(DIP_DEX_EMOJI_ID, "🔮")
     entry_fmt = _mc_no_label(fmt_mc(entry_mc)) if entry_mc > 0 else "N/A"
+    low_fmt = _mc_no_label(fmt_mc(dip_low)) if dip_low > 0 else "N/A"  # DIPFIX_NOV23: MC line shows the dip low first
     cur_fmt = _mc_no_label(fmt_mc(cur_mc)) if cur_mc > 0 else "N/A"
     pct = ((cur_mc / dip_low) - 1.0) * 100.0 if dip_low > 0 and cur_mc > 0 else 0.0
     lines = [
         f"<b>{chain_e} {_html.escape(title)}</b>",
         "",
-        f"{_html.escape(ch)} picked ${_html.escape(symbol)} at the dip. "
+        f"@{_html.escape(ch)} picked ${_html.escape(symbol)} at the dip. "
         f"Now up {_dip_pct_str(pct)}% from the low.",
         "",
-        f"{crystal_e} {entry_fmt}  {teer_e}  {cur_fmt}",
+        f"<b>{crystal_e} {low_fmt}  {teer_e}  {cur_fmt}</b>",  # DIP_BOLD_NOV24
         "",
     ]
     post_url = _x_alert_caller_link(channel, call.get("msg_id"))
@@ -3753,6 +4103,12 @@ def _dip_plain_caption_dm(call, x_val, cur_mc):
     except Exception:
         return "Dip alert"
     try:
+        # DIPMC2_NOV24: catch-up alerts show the milestone MC, not the current pump MC
+        try:
+            if dip_low > 0 and cur_mc > dip_low * x * 1.15:
+                cur_mc = dip_low * x
+        except Exception:
+            pass
         title = dip_title_for_x(x)
     except Exception:
         title = f"DIP TO PROFIT: {x}X"
@@ -3773,7 +4129,7 @@ def _dip_plain_caption_dm(call, x_val, cur_mc):
     ca = str(call.get("ca") or "")
     dex_url = f"https://dexscreener.com/{dexpath.get(chain, 'solana')}/{ca}" if ca else ""
     lines = [f"🔮 <b>{title}</b>", "",
-             f"{ch} picked ${symbol} at the dip. Now up {pct_s}% from the low.",
+             f"@{ch} picked ${symbol} at the dip. Now up {pct_s}% from the low.",
              "",
              f"🔮 {_dip_fmt_plain_dm(entry_mc)}  🔮  {_dip_fmt_plain_dm(cur_mc)}", ""]
     links = []
@@ -3801,32 +4157,33 @@ async def _dip_send_dm(bot, call_key, call, x_val, cur_mc, fid, ftype,
         return True
     plain_caption = _dip_plain_caption_dm(call, x_val, cur_mc)
     promo_html = dip_promo_html() if promo_separate else ""
+    _dip_dm_kb = build_milestone_keyboard(x_val)  # DEC04: URL-only buttons; None when unconfigured
     sent_any = False
     for uid in recipients:
         ok = False
         try:
             if ftype == "photo":
                 await bot.send_photo(uid, photo=fid, caption=caption,
-                                     parse_mode="HTML")
+                                     parse_mode="HTML", reply_markup=_dip_dm_kb)
             elif ftype == "gif":
                 await bot.send_animation(uid, animation=fid, caption=caption,
-                                         parse_mode="HTML")
+                                         parse_mode="HTML", reply_markup=_dip_dm_kb)
             else:
                 await bot.send_video(uid, video=fid, caption=caption,
-                                     parse_mode="HTML")
+                                     parse_mode="HTML", reply_markup=_dip_dm_kb)
             ok = True
         except Exception as e:
             _dip_log_rich_rejected(e, "dip-dm", f"{x_val}x {call_key} -> {uid}")
             try:
                 if ftype == "photo":
                     await bot.send_photo(uid, photo=fid, caption=plain_caption,
-                                         parse_mode="HTML")
+                                         parse_mode="HTML", reply_markup=_dip_dm_kb)
                 elif ftype == "gif":
                     await bot.send_animation(uid, animation=fid, caption=plain_caption,
-                                             parse_mode="HTML")
+                                             parse_mode="HTML", reply_markup=_dip_dm_kb)
                 else:
                     await bot.send_video(uid, video=fid, caption=plain_caption,
-                                         parse_mode="HTML")
+                                         parse_mode="HTML", reply_markup=_dip_dm_kb)
                 ok = True
             except Exception as e2:
                 _dip_log_rich_rejected(e2, "html-fallback", f"dip-dm {x_val}x {call_key} -> {uid}")
@@ -3858,7 +4215,242 @@ async def _dip_send_dm(bot, call_key, call, x_val, cur_mc, fid, ftype,
     return False
 
 
+
+# DIP_DEAD_GUARD_DEC02: post-time live check for dip alerts. Returns True
+# when the token is alive (has a live Dexscreener pair with MC > 0) or
+# when the check itself fails (fail-open: a transient API blip must never
+# block a real alert). Returns False ONLY when Dexscreener confirms the
+# token has no pair / no MC, i.e. dead or rugged.
+async def _dip_token_alive(ca):
+    try:
+        if not ca or len(str(ca)) < 20:
+            return True
+        r = await asyncio.to_thread(
+            requests.get,
+            f"https://api.dexscreener.com/latest/dex/tokens/{ca}",
+            timeout=10,
+            headers=HEADERS,
+        )
+        if r.status_code != 200:
+            return True
+        pairs = (r.json() or {}).get("pairs") or []
+        for pair in pairs:
+            try:
+                mc = float(pair.get("marketCap") or pair.get("fdv") or 0)
+            except (TypeError, ValueError):
+                mc = 0.0
+            if mc > 0:
+                return True
+        return False
+    except Exception:
+        return True
+
+
+
+# DIP_LIVE_GUARD_FIX_DEC03: cache live MC per CA for 60s. Rapid retries
+# of the same dip alert used to hammer Dexscreener on every attempt;
+# the API then rate-limited, _dip_live_mc returned None, and the guard
+# failed open, posting the dumped token anyway (e.g. $TOD 2X/3X posted
+# at 11:33 CET after being SKIPPED 7x at 11:32 CET). The cache reuses
+# a recent live MC so a retry never has to re-fetch it.
+_DIP_LIVE_MC_CACHE = {}
+_DIP_LIVE_MC_TTL = 60.0
+
+# DIP_LIVE_GUARD_DEC03: live MC from the most-liquid Dexscreener pair.
+# The max-MC pair can be a stale dead pair (e.g. $SFC meteora MC 48,668
+# with $65 liquidity), so use the pair with the highest liquidity
+# (then highest volume, then MC) as the real price. Returns the live
+# MC (float) or None when it cannot be determined (fail-open: the
+# caller allows the alert when live MC is unknown).
+async def _dip_live_mc(ca):
+    try:
+        if not ca or len(str(ca)) < 20:
+            return None
+        import time as _time
+        _now = _time.time()
+        _ent = _DIP_LIVE_MC_CACHE.get(str(ca))
+        if _ent and (_now - _ent[1]) < _DIP_LIVE_MC_TTL:
+            return _ent[0]
+        r = await asyncio.to_thread(
+            requests.get,
+            f"https://api.dexscreener.com/latest/dex/tokens/{ca}",
+            timeout=10,
+            headers=HEADERS,
+        )
+        if r.status_code != 200:
+            return None
+        pairs = (r.json() or {}).get("pairs") or []
+        if not pairs:
+            return None
+
+        def _liq(p):
+            try:
+                return float((p.get("liquidity") or {}).get("usd") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _vol(p):
+            try:
+                return float((p.get("volume") or {}).get("h24") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _mc(p):
+            try:
+                return float(p.get("marketCap") or p.get("fdv") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        best = max(pairs, key=lambda p: (_liq(p), _vol(p), _mc(p)))
+        mc = _mc(best)
+        if mc > 0:
+            _DIP_LIVE_MC_CACHE[str(ca)] = (mc, _now)
+            return mc
+        return None
+    except Exception:
+        return None
+
+# DIP_POINTS_DEC02: award 1.5 points per POSTED dip X level (cumulative).
+# One payment per (call_key, x_val); tracked in entry["awarded_dip"] so a
+# level is never paid twice. Points go into the channel's main total.
+def _award_dip_points(channel, call_key, x_val):
+    try:
+        _ch = str(channel or "").lower().lstrip("@")
+        if not _ch or not call_key:
+            return 0.0
+        _pts = load_channel_points()
+        _entry = _pts.get(_ch)
+        if not _entry:
+            _entry = {"points": 0, "awarded_tiers": {}, "deducted_calls": []}
+            _pts[_ch] = _entry
+        _aw = _entry.get("awarded_dip", {})
+        _lst = list(_aw.get(str(call_key), []))
+        try:
+            _xv = int(x_val)
+        except (TypeError, ValueError):
+            return 0.0
+        if _xv in _lst:
+            return 0.0
+        _lst.append(_xv)
+        _aw[str(call_key)] = _lst
+        _entry["awarded_dip"] = _aw
+        _entry["points"] = max(0.0, float(_entry.get("points", 0) or 0) + 1.5)
+        if float(_entry["points"]) >= POINTS_FOR_CHAMPION and not _entry.get("points_100_since"):
+            try:
+                from datetime import datetime as _dt
+                _entry["points_100_since"] = _dt.utcnow().isoformat()
+            except Exception:
+                pass
+        _pts[_ch] = _entry
+        save_channel_points(_pts)
+        try:
+            logger.info(f"Dip +1.5 pts @{_ch} {call_key} {_xv}x (total {float(_entry['points']):.1f})")
+        except Exception:
+            pass
+        return 1.5
+    except Exception as _e:
+        try:
+            logger.warning(f"dip points award failed {call_key} {x_val}x: {_e}")
+        except Exception:
+            pass
+        return 0.0
+
+# DIP_MEDIA_TOOBIG_PARK_DEC02: dip media that Telegram refuses as "File is too big"
+# is a PERMANENT failure (the file itself is oversized; getFile returns
+# "Bad Request: file is too big"). Retrying it every ~60s only spams
+# errors and drags dipbot_import_job. Remember the bad (level, file_id)
+# pair; the import job skips that level while its CURRENT file_id still
+# matches. A new /setdipmedia changes the file_id, so the level
+# automatically un-parks. Nothing is deleted.
+_DIP_MEDIA_BAD_FILE = "/opt/bot/data/dip_media_bad.json"
+
+
+def _dip_media_bad_load():
+    try:
+        with open(_DIP_MEDIA_BAD_FILE, encoding="utf-8") as f:
+            d = json.load(f) or {}
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _dip_media_bad_save(d):
+    try:
+        with open(_DIP_MEDIA_BAD_FILE, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+    except Exception as e:
+        logger.warning(f"dip_media_bad save failed: {e}")
+
+
+def _dip_media_is_bad(x_val):
+    """True if this level's CURRENT dip media file_id is the known too-big one."""
+    try:
+        # DIP_MEDIA_TOOBIG_PARK_DEC02: read via _dip_cfg(), the live config reader.
+        # bot_config is NOT a module global here (shared namespace).
+        m = dip_media_for(x_val)
+        cur = (m or {}).get("file_id", "") if isinstance(m, dict) else ""
+        if not cur:
+            return False
+        return _dip_media_bad_load().get(str(int(x_val))) == cur
+    except Exception:
+        return False
+
+
+def _dip_media_mark_bad(x_val):
+    try:
+        m = dip_media_for(x_val)
+        cur = (m or {}).get("file_id", "") if isinstance(m, dict) else ""
+        if not cur:
+            return
+        d = _dip_media_bad_load()
+        d[str(int(x_val))] = cur
+        _dip_media_bad_save(d)
+        logger.warning(f"Dip media {x_val}x marked too-big (file_id parked): {cur[:20]}...")
+    except Exception as e:
+        logger.warning(f"dip_media_mark_bad failed: {e}")
+
+
 async def send_dip_alert(bot, call_key, call, x_val, cur_mc):
+    # DIP_DEAD_GUARD_DEC02: never post a dip alert for a dead token.
+    # Re-check live at post time; a queued entry can go stale if the
+    # token rugs between queue and post. Fail-open on API errors.
+    try:
+        _ca = (call or {}).get("ca") or ""
+        if not _ca and call_key:
+            _ca = str(call_key).split("_", 1)[1] if "_" in str(call_key) else ""
+        if _ca and not await _dip_token_alive(_ca):
+            logger.info(f"Dip {x_val}x SKIPPED (token dead, no live pair): {call_key}")
+            return False
+    except Exception:
+        pass
+
+    # DIP_LIVE_GUARD_DEC03: never post a dip alert for a token that already
+    # dumped from the posted level. A queued dip alert can go stale while
+    # the token pumps and dumps (e.g. $SFC 6X posted at 44.5K while live
+    # was ~8K). Re-check live MC on the most-liquid pair at post time;
+    # if live < 80% of the level MC, park it and don't post.
+    # DIP_LIVE_GUARD_FIX_DEC03: FAIL-CLOSED when live MC is unknown.
+    # The old fail-open let a dumped token post whenever the Dexscreener
+    # call failed (rate limit on rapid retries) - $TOD 2X/3X posted at
+    # 11:33 CET after 7 SKIPs at 11:32 CET. If live MC cannot be
+    # determined, park the alert (it retries when the API recovers);
+    # never post blind.
+    try:
+        _ca2 = (call or {}).get("ca") or ""
+        if not _ca2 and call_key:
+            _ca2 = str(call_key).split("_", 1)[1] if "_" in str(call_key) else ""
+        _live = await _dip_live_mc(_ca2) if _ca2 else None
+        _lvl = float(cur_mc or 0)
+        if _lvl > 0 and (_live is None or _live < 0.8 * _lvl):
+            if _live is None:
+                logger.info(f"Dip {x_val}x SKIPPED (live MC unknown, fail-closed): {call_key}")
+            else:
+                logger.info(f"Dip {x_val}x SKIPPED (live dumped: live {_live:.0f} < 80% of level {_lvl:.0f}): {call_key}")
+            _dip_add_pending(call_key, x_val, cur_mc)
+            return False
+    except Exception:
+        pass
+
     media = dip_media_for(x_val)
     if not media:
         _dip_add_pending(call_key, x_val, cur_mc)
@@ -3874,15 +4466,7 @@ async def send_dip_alert(bot, call_key, call, x_val, cur_mc):
         caption = build_dip_caption(call, x_val, cur_mc, include_promo=False)
         promo_separate = True
     fid, ftype = media["file_id"], media.get("type", "video")
-    if dip_dm_only():
-        ok = await _dip_send_dm(bot, call_key, call, x_val, cur_mc,
-                                fid, ftype, caption, promo_separate)
-        if ok:
-            _dip_clear_pending(call_key, x_val)
-            logger.info(f"Dip alert DM-sent: {x_val}x {call_key}")
-            return True
-        _dip_add_pending(call_key, x_val, cur_mc)
-        return False
+    # DIP_CHANNEL_DM_NOV23: channel FIRST, then DM (reverses Nov 22 DM-only).
     # DIP_USERBOT_FIRST_NOV22: userbot rich send FIRST, Bot API as fallback.
     # The Bot API rich send succeeds but Telegram strips the custom emoji
     # entities from the media caption to the channel, so Bot-API-first posts
@@ -3911,97 +4495,110 @@ async def send_dip_alert(bot, call_key, call, x_val, cur_mc):
                  "dex": DIP_DEX_EMOJI_ID, "post": DIP_POSTLINK_EMOJI_ID,
                  "crystal": DIP_CRYSTAL_EMOJI_ID}
     # DIP_USERBOT_FIRST_NOV22: (1) userbot rich send FIRST.
+    # DIP_RICH_RETRY_NOV30: the rich send times out (30s wait_for) when the
+    # event loop is blocked; the empty error in "dip rich rejected" is
+    # asyncio.TimeoutError. Retry ONCE after a 2s pause before falling back
+    # to Bot API (which strips premium emojis). A 1-2s delay is acceptable;
+    # a non-premium post is not.
+    channel_post_id = None  # DIP_FWD_DM_NOV23: id of the channel post to forward
     if not posted and userbot_client:
-        try:
-            msg = await asyncio.wait_for(
-                _userbot_send_media_with_emoji(bot, TARGET_CHANNEL, fid, ftype,
-                                               caption, emoji_ids,
-                                               forced_pack=_dip_pack),
-                timeout=USERBOT_MEDIA_TIMEOUT_SECONDS)
-            if msg is not None:
-                posted = True
-        except Exception as e:
-            _dip_log_rich_rejected(e, "dip-alert-userbot", f"{x_val}x {call_key} | emoji_ids: {emoji_ids}")
-    if not posted and not _BOT_CHANNEL_FORBIDDEN["v"]:
-        # (2) Bot API explicit-entities rich send.
-        _ent_plain = None
-        _ent_list = None
-        try:
-            _ent_plain, _ent_list, _ = _html_to_entities(caption)
-            _n_custom = 0
-            _ok_ent = False
-            if _ent_plain and _ent_list:
-                _u16_total = len(_ent_plain.encode("utf-16-le")) // 2
-                _ok_ent = True
-                for _e in _ent_list:
-                    if getattr(_e, "type", "") == "custom_emoji":
-                        _n_custom += 1
-                    _eo = int(getattr(_e, "offset", 0))
-                    _el = int(getattr(_e, "length", 0))
-                    if _eo < 0 or _el <= 0 or _eo + _el > _u16_total:
-                        _ok_ent = False
-                        break
-                if _n_custom < 1:
-                    _ok_ent = False
-            if not _ok_ent:
-                _ent_plain = None
-                _ent_list = None
-        except Exception:
-            _ent_plain = None
-            _ent_list = None
-        if _ent_list:
+        _rich_err = None
+        for _attempt in (1, 2):
             try:
-                if ftype == "photo":
-                    await bot.send_photo(TARGET_CHANNEL, photo=fid, caption=_ent_plain,
-                                         caption_entities=_ent_list)
-                elif ftype == "gif":
-                    await bot.send_animation(TARGET_CHANNEL, animation=fid, caption=_ent_plain,
-                                             caption_entities=_ent_list)
-                else:
-                    await bot.send_video(TARGET_CHANNEL, video=fid, caption=_ent_plain,
-                                         caption_entities=_ent_list)
-                posted = True
+                msg = await asyncio.wait_for(
+                    _userbot_send_media_with_emoji(bot, TARGET_CHANNEL, fid, ftype,
+                                                   caption, emoji_ids,
+                                                   keyboard=build_milestone_keyboard(x_val),
+                                                   forced_pack=_dip_pack),
+                    timeout=USERBOT_MEDIA_TIMEOUT_SECONDS)
+                if msg is not None:
+                    posted = True
+                    channel_post_id = getattr(msg, "id", None)
+                    break
+                _rich_err = Exception("userbot rich send returned None")
             except Exception as e:
-                if "not a member" in str(e).lower() or "forbidden" in str(e).lower():
-                    _BOT_CHANNEL_FORBIDDEN["v"] = True
-                _dip_log_rich_rejected(e, "dip-alert-botapi", f"{x_val}x {call_key} | emoji_ids: {emoji_ids}")
-                if OWNER_ID:
+                _rich_err = e
+                if _attempt == 1:
                     try:
-                        await bot.send_message(chat_id=OWNER_ID,
-                                               text="Bot API rich fail (dip-alert): " + str(e))
+                        await asyncio.sleep(2)
                     except Exception:
                         pass
-                    _api_dm_sent = True
-        # (3) Bot API parse_mode="HTML" rich send.
-        if not posted and not _BOT_CHANNEL_FORBIDDEN["v"]:
+        if not posted and _rich_err is not None:
+            _dip_log_rich_rejected(_rich_err, "dip-alert-userbot", f"{x_val}x {call_key} | emoji_ids: {emoji_ids}")
+            # DIP_MEDIA_TOOBIG_PARK_DEC02: permanent failure, remember it so the
+            # import job stops retrying this level every minute.
             try:
-                if ftype == "photo":
-                    await bot.send_photo(TARGET_CHANNEL, photo=fid, caption=caption,
-                                         parse_mode="HTML")
-                elif ftype == "gif":
-                    await bot.send_animation(TARGET_CHANNEL, animation=fid, caption=caption,
-                                             parse_mode="HTML")
-                else:
-                    await bot.send_video(TARGET_CHANNEL, video=fid, caption=caption,
-                                         parse_mode="HTML")
-                posted = True
-            except Exception as e:
-                if "not a member" in str(e).lower() or "forbidden" in str(e).lower():
-                    _BOT_CHANNEL_FORBIDDEN["v"] = True
-                _dip_log_rich_rejected(e, "dip-alert-botapi", f"{x_val}x {call_key} | emoji_ids: {emoji_ids}")
-                if OWNER_ID and not _api_dm_sent:
-                    try:
-                        await bot.send_message(chat_id=OWNER_ID,
-                                               text="Bot API rich fail (dip-alert): " + str(e))
-                    except Exception:
-                        pass
-                    _api_dm_sent = True
+                if "too big" in str(_rich_err).lower():
+                    _dip_media_mark_bad(x_val)
+            except Exception:
+                pass
+    # DIP_NO_FALLBACK_DEC01: Bot API fallback REMOVED. Bot API strips custom
+    # emojis from media captions to a channel, so a Bot API dip post is
+    # ALWAYS non-premium. If the userbot rich send failed, do NOT post -
+    # fall through to the tail, which parks the alert (_dip_add_pending)
+    # and returns False. The dip retry job re-sends it with premium emojis
+    # when the event loop frees up. A late premium post beats a fast
+    # non-premium one. (User: dip non-premium lowers WizardScan's value.)
+    if not posted:
+        logger.info(f"Dip {x_val}x PARKED (rich send failed, no Bot API fallback): {call_key}")
     # DIP_USERBOT_FIRST_NOV22: userbot attempt moved to the top of the channel path.
     if posted:
         _dip_clear_pending(call_key, x_val)
         if promo_separate:
             await _dip_send_promo_followup(bot, dip_promo_html())
         logger.info(f"Dip alert posted: {x_val}x {call_key}")
+        _award_dip_points(call.get("channel"), call_key, x_val)
+        # DIP_FWD_DM_NOV23: forward the channel post to the KOL owner DM.
+        # DIP_FWD_DEC04: also forward to the CALLER's own channel only
+        # (below), per its Channel Alert dip setting. Never to another
+        # channel - no cross-channel leakage.
+        try:
+            if channel_post_id:
+                _owner_id = None
+                try:
+                    _ck = str(call.get("channel") or "").lstrip("@").lower()
+                    _owner_id = load_kol_owners().get(_ck)
+                    _owner_id = int(_owner_id) if _owner_id is not None else None
+                except (TypeError, ValueError):
+                    _owner_id = None
+                if _owner_id:
+                    # DM_ALERT_SETTINGS3_DIPFWD_NOV25: only forward dip levels
+                    # the owner chose for THIS channel (default all).
+                    # DM_ALERT_SETTINGS4_DIPFWD_NOV25: also only forward dip
+                    # levels the channel chose in Channel Alerts (default
+                    # all). The channel dip setting also governs the
+                    # own-channel forward below (DIP_FWD_DEC04).
+                    if not _dm_alert_dip_allows(_owner_id, _ck, x_val) or not channel_alert_dip_allows(_ck, x_val):
+                        logger.info(f"Dip forward skipped {x_val}x {call_key}: level disabled for owner {_owner_id} or channel {_ck}")
+                    else:
+                        try:
+                            await bot.forward_message(chat_id=_owner_id,
+                                                      from_chat_id=TARGET_CHANNEL,
+                                                      message_id=channel_post_id)
+                        except Exception as _fe:
+                            logger.warning(f"Dip forward to owner {_owner_id} failed {x_val}x {call_key}: {_fe}")
+                else:
+                    logger.warning(f"Dip forward skipped {x_val}x {call_key}: no KOL owner set")
+                # DIP_FWD_DEC04: forward this dip alert to the CALLER's own
+                # channel only, per its Channel Alert dip setting. The
+                # scoped Nov-30 patch is NOT used here: it forwarded every
+                # dip to all 6 owner channels, i.e. one caller's dip into
+                # another channel. _auto_forward_to_own_channel checks the
+                # bot is admin in the caller's own channel first.
+                try:
+                    _dip_own = str(call.get("channel") or "").lstrip("@").lower()
+                    if _dip_own and channel_alert_dip_allows(_dip_own, x_val):
+                        await _auto_forward_to_own_channel(
+                            bot, _dip_own, channel_post_id, already_linked=set())
+                        logger.info(f"Dip channel forward to own @{_dip_own} {x_val}x {call_key}")
+                    else:
+                        logger.info(f"Dip channel forward skipped {x_val}x {call_key}: level disabled for @{_dip_own}")
+                except Exception as _dfe:
+                    logger.warning(f"Dip channel forward to own failed {x_val}x {call_key}: {_dfe}")
+            else:
+                logger.warning(f"Dip forward skipped {x_val}x {call_key}: no channel post id")
+        except Exception as e:
+            logger.warning(f"Dip DM forward failed {x_val}x {call_key}: {e}")
         return True
     _dip_add_pending(call_key, x_val, cur_mc)
     return False
@@ -4036,7 +4633,7 @@ async def _dip_check_tick(bot, call_key, call, cur_mc):
     #     guard + entry gate), and this second sighting rules out a
     #     one-tick bad read.
     if cur_mc <= entry_mc * (1.0 - threshold / 100.0):
-        if cur_mc >= entry_mc * DIP_DUST_FLOOR_FRAC:
+        if cur_mc >= max(1000.0, entry_mc * DIP_DUST_FLOOR_FRAC):  # DIP5099_NOV23: 1K floor + max 99% dip  # DIPFLOOR1K_NOV23: lowest dip low is 1K MC, fixed
             cand = call.get("_dip_low_candidate")
             try:
                 cand = float(cand) if cand else 0.0
@@ -4093,6 +4690,15 @@ async def _dip_check_tick(bot, call_key, call, cur_mc):
             logger.info(f"Dip alert posted: {ms}X {call_key} "
                         f"(dip {dip_ratio:.1f}x from {fmt_mc(dip_low)})")
         else:
+            # FINAL_NOV23: send failed — unmark so it retries next tick.
+            # (It was marked sent before the call, so a failure lost the
+            # alert forever: _dip_check_tick never re-fired it and a cycle
+            # reset cleared its pending entry.)
+            try:
+                sent.remove(int(ms))
+            except ValueError:
+                pass
+            _save_tracked()
             logger.info(f"Dip alert held: {ms}X {call_key} "
                         f"(no media or send failed, will retry)")
         if len(due) > 1:
@@ -4100,6 +4706,9 @@ async def _dip_check_tick(bot, call_key, call, cur_mc):
 
 
 async def pending_dip_media_job(context):
+    # DIPBOT_HANDOFF_NOV26: dip retry ab dipbot karta hai (unseal + re-queue).
+    # Yeh job band hai; registration bhi runtime.py se hata di gayi hai (E4).
+    return
     try:
         if not dip_enabled():
             return
@@ -4111,10 +4720,16 @@ async def pending_dip_media_job(context):
             if not ready:
                 continue
             top = max(ready)
-            mc_map = call.get("dip_pending_mc") or {}
+            # DIPFIX_NOV23: never use the stale dip_pending_mc (value from
+            # when the alert was held). Fetch the live MC so the released
+            # alert shows the current price; fall back to dip_low x top.
+            mc = 0.0
             try:
-                mc = float(mc_map.get(str(top)) or 0)
-            except (TypeError, ValueError):
+                _dex = await asyncio.wait_for(
+                    fetch_dexscreener(call.get("ca", ""), allow_alt=False, retries=1, min_liquidity=0),
+                    timeout=4)
+                mc = float((_dex or {}).get("mcap") or 0)
+            except Exception:
                 mc = 0.0
             if mc <= 0:
                 try:
@@ -4556,6 +5171,10 @@ async def pending_media_job(context):
     """Post milestones that were held back because their media was missing.
     As soon as the owner uploads media for that X level, the alert goes out
     and the channel/leaderboard/champions/trending start showing it."""
+    # XALERTBOT_HANDOFF_NOV26: held X alerts are retried by the separate
+    # xalertbot now (its own pending-media loop + own pending file). This
+    # job must not post X alerts any more, or the same alert posts twice.
+    return
     try:
         if not pending_media_alerts:
             return
@@ -4568,6 +5187,24 @@ async def pending_media_job(context):
             if not call:
                 pending_media_alerts.pop(call_key, None); changed = True; continue
             ready = [x for x in levels if milestone_has_media(x)]
+            # DIPFIX_NOV23: drop levels already sealed (posted) in
+            # sent_milestones — a held entry for an already-posted
+            # milestone must never post again (old $DCTY 2X alert).
+            try:
+                _sealed = sent_milestones.get(call_key, set()) or set()
+            except Exception:
+                _sealed = set()
+            if _sealed:
+                _dup = [x for x in ready if x in _sealed]
+                if _dup:
+                    _keep = {x for x in levels if x not in _sealed}
+                    if _keep:
+                        pending_media_alerts[call_key] = _keep
+                    else:
+                        pending_media_alerts.pop(call_key, None)
+                    changed = True
+                    logger.info(f"DIPFIX_NOV23: held alert already posted, dropped: {_dup} {call_key}")
+                    ready = [x for x in ready if x not in _sealed]
             if not ready:
                 continue
             top = max(ready)
@@ -4578,6 +5215,48 @@ async def pending_media_job(context):
             # peak was ever recorded.
             _pk_mc = float(call.get("peak_mc", 0) or 0)
             cur_fmt = fmt_mc(_pk_mc) if _pk_mc > 0 else (fmt_mc(entry_mc * top) if entry_mc > 0 else f"{top}X")
+            # FINAL_NOV23: discard stale held alerts. If the token already
+            # ran far past the held level (14X held, token now 100X+),
+            # posting the old level misleads the channel. Drop it.
+            try:
+                _cx = (float(_pk_mc) / float(entry_mc)) if _pk_mc > 0 and entry_mc > 0 else 0.0
+            except (TypeError, ValueError, ZeroDivisionError):
+                _cx = 0.0
+            if _cx > 0 and _cx >= top * 2:
+                _rest = {x for x in levels if x not in ready}
+                if _rest:
+                    pending_media_alerts[call_key] = _rest
+                else:
+                    pending_media_alerts.pop(call_key, None)
+                changed = True
+                logger.info(f"FINAL_NOV23: stale held alert skipped: {top}X {call_key} (now {_cx:.1f}x)")
+                await asyncio.sleep(0.3)
+                continue
+            # GUARD_NOV23: an X alert posts ONLY if the token is AT or
+            # ABOVE the level right now. If it pumped days ago and has
+            # since dropped below the level, the held alert is stale.
+            try:
+                _g_dex = await asyncio.wait_for(
+                    fetch_dexscreener(call.get("ca", ""), allow_alt=False, retries=1, min_liquidity=0),
+                    timeout=4)
+                _g_live = float((_g_dex or {}).get("mcap") or 0)
+            except Exception:
+                _g_live = 0.0
+            if _g_live > 0 and entry_mc > 0:
+                try:
+                    _g_ratio = _g_live / float(entry_mc)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    _g_ratio = 0.0
+                if _g_ratio > 0 and _g_ratio < top:
+                    _keep = {x for x in levels if x <= _g_ratio}
+                    if _keep:
+                        pending_media_alerts[call_key] = _keep
+                    else:
+                        pending_media_alerts.pop(call_key, None)
+                    changed = True
+                    logger.info(f"GUARD_NOV23: held {top}X dropped, token below level (live {_g_ratio:.2f}x) {call_key}")
+                    await asyncio.sleep(0.3)
+                    continue
             try:
                 posted = await send_alert(
                     context.bot, call.get("channel", ""), call.get("msg_id", 0),
@@ -4602,6 +5281,150 @@ async def pending_media_job(context):
 
 
 
+# ---- videobot handoff (VIDEOBOT_HANDOFF_NOV26) ----
+# All ffmpeg video rendering moved to the separate videobot process
+# (/opt/videobot). The main bot only writes a small JSON request into
+# /opt/videobot/queue/ and polls for /opt/videobot/out/<id>.done.
+# If videobot is down (stale heartbeat) the caller falls back at once:
+# normal X media for champion alerts, text-only for Most Shared.
+# Nothing here ever raises: every helper returns None/False on failure.
+import time as _vb_time
+import json as _vb_json
+
+_VB_DIR = os.environ.get("VIDEOBOT_DIR", "/opt/videobot")
+_VB_QUEUE = os.path.join(_VB_DIR, "queue")
+_VB_OUT = os.path.join(_VB_DIR, "out")
+_VB_HEARTBEAT = os.path.join(_VB_DIR, "heartbeat.json")
+_PRERENDER_REQUESTED = {}  # prerender key -> (base_path, request_time)
+
+
+def _vb_write_request(kind, req_id, payload):
+    """Atomic request write into the videobot queue. Returns the path or
+    None on failure (never raises)."""
+    try:
+        os.makedirs(_VB_QUEUE, exist_ok=True)
+        req = dict(payload or {})
+        req["kind"] = kind
+        req["id"] = req_id
+        req["ts"] = _vb_time.time()
+        path = os.path.join(_VB_QUEUE, req_id + ".json")
+        tmp = path + ".tmp.%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            _vb_json.dump(req, f)
+        os.replace(tmp, path)
+        return path
+    except Exception as e:
+        logger.warning("videobot: request write failed %s: %s", req_id, e)
+        return None
+
+
+def _vb_alive(max_age=60):
+    """True when videobot's heartbeat is fresh (written every 10s by a
+    thread, even mid-render). A stale/missing heartbeat means videobot
+    is down: callers must fall back at once, never wait."""
+    try:
+        return bool(os.path.exists(_VB_HEARTBEAT)
+                    and (_vb_time.time() - os.path.getmtime(_VB_HEARTBEAT)) < max_age)
+    except Exception:
+        return False
+
+
+async def _vb_wait(req_id, timeout):
+    """Poll for /opt/videobot/out/<req_id>.done up to timeout seconds.
+    Returns the finished .mp4 path, or None (timeout / render error /
+    videobot down). Never raises. Consumes the .done file."""
+    done_path = os.path.join(_VB_OUT, req_id + ".done")
+    deadline = _vb_time.time() + float(timeout or 0)
+    while _vb_time.time() < deadline:
+        try:
+            if os.path.exists(done_path):
+                with open(done_path, encoding="utf-8") as f:
+                    st = _vb_json.load(f) or {}
+                try:
+                    os.remove(done_path)
+                except Exception:
+                    pass
+                if st.get("ok") and st.get("path") and os.path.exists(st["path"]):
+                    return st["path"]
+                logger.warning("videobot: render failed %s: %s", req_id, st.get("error"))
+                return None
+        except Exception as e:
+            logger.warning("videobot: wait read failed %s: %s", req_id, e)
+            return None
+        await asyncio.sleep(2)
+    logger.warning("videobot: wait timed out %s after %ss", req_id, timeout)
+    return None
+
+
+def _vb_base_req_id(key):
+    return "base-" + "-".join(str(p) for p in key)
+
+
+def _vb_route_for_level(x_val):
+    """Same champion video routing the main bot used (mirror of
+    _champion_video_try_send + champion_prerender_job). Returns
+    (renderer, route-dict) or None when the level has no video."""
+    try:
+        x = int(x_val)
+    except (TypeError, ValueError):
+        return None
+    if x in (2, 5, 10):
+        return ("gauge", {"tier": "red"})
+    if x == 20:
+        return ("rocket", {"tier": "blue"})
+    if x == 30:
+        return ("cyber", {"tier": "orange"})
+    if x == 40:
+        return ("trio", {"design": "matrix", "color": "green"})
+    if x == 50:
+        return ("trio", {"design": "orbit", "color": "green"})
+    if x == 60:
+        return ("trio", {"design": "area", "color": "purple"})
+    if x in (80, 90):
+        return ("trio", {"design": "area", "color": "green"})
+    if x >= 100:
+        return ("trio", {"design": "area", "color": "bw"})
+    return None
+
+
+async def _vb_champ_final(channel, x_val, chain, entry_fmt, cur_fmt, ca, symbol, stats, avatar):
+    """Ask videobot for the final champion alert video. Returns the .mp4
+    path or None (videobot down / timeout / render error -> caller falls
+    back to normal X media). Never raises."""
+    try:
+        routed = _vb_route_for_level(x_val)
+        if not routed:
+            return None
+        renderer, route = routed
+        if not _vb_alive():
+            logger.warning("videobot: heartbeat stale, champion video skipped @%s %sx", channel, x_val)
+            return None
+        stats = stats or {}
+        req_id = "champ-%s-%sx-%d" % (str(channel).lstrip("@").lower(), int(float(x_val)), int(_vb_time.time() * 1000) % 100000)
+        avatar_file = None
+        try:
+            if avatar and os.path.exists(avatar):
+                avatar_file = os.path.basename(avatar)
+        except Exception:
+            avatar_file = None
+        payload = {"renderer": renderer, "tier": route.get("tier"),
+                   "design": route.get("design"), "color": route.get("color"),
+                   "x_val": int(float(x_val)), "channel": str(channel),
+                   "symbol": str(symbol or "TOKEN"), "chain": str(chain or "SOL"),
+                   "entry_fmt": entry_fmt, "cur_fmt": cur_fmt,
+                   "ca": ca, "stats": {"rank": int(stats.get("rank", 1) or 1),
+                                       "points": int(stats.get("points", 0) or 0),
+                                       "calls": int(stats.get("calls", 0) or 0),
+                                       "win_rate": str(stats.get("win_rate", "0%"))},
+                   "avatar_file": avatar_file}
+        if _vb_write_request("champ_final", req_id, payload) is None:
+            return None
+        return await _vb_wait(req_id, 120)
+    except Exception as e:
+        logger.warning("videobot: champ_final failed @%s %sx: %s", channel, x_val, e)
+        return None
+
+
 # ---- champion base pre-render (CHAMPION_VIDEO_FINAL_NOV10) ----
 # Watches tracked champion calls approaching a VIDEO level and renders the
 # channel-independent base video (background + chart + gauge, no overlay)
@@ -4614,7 +5437,7 @@ async def pending_media_job(context):
 _PRERENDER_LOCK = None  # asyncio.Lock, created on first run (event loop bound)
 _PRERENDER_RUNNING = set()
 _PRERENDER_MAX_BASES = 6
-_PRERENDER_MAX_AGE = 1800  # 30 min
+_PRERENDER_MAX_AGE = 14400  # PRERENDER_STATIC_DEC01: 4h, matches videobot REFRESH_SLOW; bases are static assets
 
 
 async def champion_prerender_job(context):
@@ -4627,26 +5450,22 @@ async def champion_prerender_job(context):
         return
     if _PRERENDER_LOCK is None:
         _PRERENDER_LOCK = asyncio.Lock()
-    # Prune stale / excess bases first (cheap, every tick).
+    # PRERENDER_STATIC_DEC01: NEVER delete bases. Bases are static assets
+    # (same design = same pixels). The old prune deleted every base older
+    # than 30 min, then re-queued it, so videobot re-rendered all 7 bases
+    # forever (~161% CPU). Videobot _prune_bases is already a no-op
+    # (BASES_STATIC_DEC01); this was the last deleter.
+    # VIDEOBOT_HANDOFF_NOV26: drop in-flight keys whose base is now fresh,
+    # or whose request is older than 10 min (videobot down / render failed),
+    # so the key can be requested again on a later tick.
     try:
-        _bdir = os.path.join(os.environ.get("CHAMP_VIDEO_DIR", "/tmp"), "champ_bases")
-        if os.path.isdir(_bdir):
-            _now = _time.time()
-            _files = sorted(
-                (os.path.join(_bdir, f) for f in os.listdir(_bdir)
-                 if f.startswith("champ-base-") and f.endswith(".mp4")),
-                key=lambda p: os.path.getmtime(p))
-            for _old in _files[:-_PRERENDER_MAX_BASES]:
-                try:
-                    os.remove(_old)
-                except Exception:
-                    pass
-            for _old in _files:
-                try:
-                    if _now - os.path.getmtime(_old) > _PRERENDER_MAX_AGE:
-                        os.remove(_old)
-                except Exception:
-                    pass
+        for _rk in list(_PRERENDER_RUNNING):
+            _rbp, _rts = _PRERENDER_REQUESTED.get(_rk, (None, 0))
+            _rfresh = bool(_rbp and os.path.exists(_rbp)
+                           and (_time.time() - os.path.getmtime(_rbp)) < _PRERENDER_MAX_AGE)
+            if _rfresh or (_time.time() - _rts) > 600:
+                _PRERENDER_RUNNING.discard(_rk)
+                _PRERENDER_REQUESTED.pop(_rk, None)
     except Exception:
         pass
     if _PRERENDER_LOCK.locked():
@@ -4742,7 +5561,10 @@ async def champion_prerender_job(context):
                 _bp = _cy_mod.cyber_base_path_for(_tier, _nv)
             else:
                 continue
-            if os.path.exists(_bp) and (_time.time() - os.path.getmtime(_bp)) < _PRERENDER_MAX_AGE:
+            # PRERENDER_STATIC_DEC01: queue ONLY when the base file is missing.
+            # Existence alone is the cache hit (same as videobot BASE_EXISTS_DEC01);
+            # age never triggers a re-render.
+            if os.path.exists(_bp):
                 continue
             _cands.append((_nv, _key, _bp))
     except Exception as e:
@@ -4754,37 +5576,27 @@ async def champion_prerender_job(context):
     _nv, _key, _bp = _cands[0]
     _PRERENDER_RUNNING.add(_key)
     try:
-        async with _PRERENDER_LOCK:
-            if _key[0] == "trio":
-                # TRIO_PRERENDER_NOV12
-                import champion_green_trio as _trio_mod2
-                await asyncio.to_thread(
-                    _trio_mod2.render_trio_base, design=_key[1], color=_key[2],
-                    x_val=_key[3], out_path=_bp, crf=12, preset="veryfast")
-                logger.info(f"🎬 Champion trio base pre-rendered: {_key[1]} {_key[2]} {_key[3]}x -> {_bp}")
-            elif _key[0] == "rocket":
-                # ROCKET_CYBER_PRERENDER_NOV12
-                import champion_rocket_neon as _rk_mod2
-                await asyncio.to_thread(
-                    _rk_mod2.render_rocket_base, tier=_key[1], x_val=_key[2],
-                    out_path=_bp, crf=12, preset="veryfast")
-                logger.info(f"🎬 Champion rocket base pre-rendered: {_key[1]} {_key[2]}x -> {_bp}")
-            elif _key[0] == "cyber":
-                # ROCKET_CYBER_PRERENDER_NOV12
-                import champion_cyberhud_orange as _cy_mod2
-                await asyncio.to_thread(
-                    _cy_mod2.render_cyber_base, tier=_key[1], x_val=_key[2],
-                    out_path=_bp, crf=12, preset="veryfast")
-                logger.info(f"🎬 Champion cyber base pre-rendered: {_key[1]} {_key[2]}x -> {_bp}")
-            else:
-                await asyncio.to_thread(
-                    champion_video.render_gauge_base, tier=_key[1], x_val=_key[2],
-                    out_path=_bp, crf=12, preset="veryfast")
-                logger.info(f"🎬 Champion base pre-rendered: {_key[1]} {_key[2]}x -> {_bp}")
+        # VIDEOBOT_HANDOFF_NOV26: no ffmpeg on the main bot. Write a base
+        # request for videobot and let it render. The key stays in
+        # _PRERENDER_RUNNING until the base file appears fresh (dropped
+        # at the top of the next tick) or the request is older than
+        # 10 min, so we do not spam one request per tick while videobot
+        # renders. Scan + routing + 80% threshold + 60s interval are
+        # unchanged; only the render call moved to videobot.
+        _vb_write_request("champ_base", _vb_base_req_id(_key), {
+            "renderer": _key[0],
+            "tier": _key[1] if _key[0] in ("gauge", "rocket", "cyber") else None,
+            "design": _key[1] if _key[0] == "trio" else None,
+            "color": _key[2] if _key[0] == "trio" else None,
+            "x_val": _key[-1],
+            "base_path": _bp,
+        })
+        _PRERENDER_REQUESTED[_key] = (_bp, _time.time())
+        logger.info("videobot: champion base requested %s -> %s", _key, _bp)
     except Exception as e:
-        logger.warning(f"🎬 Champion base pre-render failed {_key}: {e}")
-    finally:
+        logger.warning("videobot: champion base request failed %s: %s", _key, e)
         _PRERENDER_RUNNING.discard(_key)
+        _PRERENDER_REQUESTED.pop(_key, None)
 
 async def ath_backfill_job(context: ContextTypes.DEFAULT_TYPE):
     """Recover REAL peaks from GeckoTerminal candles.
@@ -4794,6 +5606,11 @@ async def ath_backfill_job(context: ContextTypes.DEFAULT_TYPE):
     were previously shown as 1x-3x.
     """
     global _ath_cursor
+    # MONBOT_MODE_NOV24: ATH backfill is part of milestone detection, which
+    # now lives in the separate monbot. Keep it off here so peaks are not
+    # double-counted while monbot is running.
+    if os.environ.get("MONBOT_MODE") == "1":
+        return
     try:
         items = [(k, v) for k, v in tracked_calls.items()
                  if not v.get("frozen") and not v.get("rugged")]
@@ -4926,9 +5743,14 @@ async def ath_backfill_job(context: ContextTypes.DEFAULT_TYPE):
                 changed = True
                 logger.info(f"📈 ATH backfill: {call.get('symbol','?')} @{call.get('channel','?')} "
                             f"→ {ratio:.2f}x")
+                # GUARD_NOV23: only fire a level the LIVE price is
+                # at/above. A peak from days ago must not post when the
+                # token has dropped below the level since.
+                _lr = float(call.get("last_ratio", 0) or 0)
                 new_ms = [ms for ms in get_milestones()
                           if ms <= MAX_MILESTONE and ratio >= ms
-                          and ms not in sent_milestones[call_key]]
+                          and ms not in sent_milestones[call_key]
+                          and (_lr <= 0 or _lr >= ms)]
                 if new_ms:
                     new_ms.sort()
                     # DUP FIX (2026-11-14, BACKFILL_DUP_FIX_NOV14): seal ALL new
@@ -5080,6 +5902,331 @@ ALT_MAX_LEAD            = float(os.environ.get("ALT_MAX_LEAD", "1.25") or 1.25) 
 ALT_DX_MAX_AGE_S        = float(os.environ.get("ALT_DX_MAX_AGE_SECONDS", "900") or 900)
 
 
+# MONBOT_MODE_NOV24: monbot ki queued milestones import karo + X alert post karo.
+# Monbot (separate bot) sirf DETECT karta hai aur apni file
+# /opt/monbot/data/monbot_milestones.json me likhta hai. Yeh job woh file
+# har 1 second me READ karke main bot ke tracked_calls / sent_milestones
+# se match karta hai, GUARD re-check karta hai, phir alert post karta hai.
+# Main bot hi posting + record writes ka malik hai. Monbot kabhi post nahi
+# karta aur uske paas koi Telegram token / userbot session nahi hai.
+MONBOT_QUEUE_FILE = "/opt/monbot/data/monbot_milestones.json"
+
+
+# XALERTBOT_HANDOFF_NOV26: xalertbot (separate process) posts all normal X
+# alerts now. It never writes this bot's data files - it writes small JSON
+# records to XALERT_OUTBOX_DIR and xalert_outbox_job (below, every 1s)
+# applies them. This bot stays the SOLE writer of its data files.
+# XALERT_INTAKE_FILE is where /forcex, /recheckx, /fixmc, /fixx and
+# /addmissedcall queue a post request for xalertbot (see commands.py).
+XALERT_OUTBOX_DIR = "/opt/bot/data/xalert_outbox"
+XALERT_INTAKE_FILE = "/opt/xalertbot/data/intake.jsonl"
+
+
+async def xalert_outbox_job(context):
+    """Apply xalertbot's bookkeeping records (1s). Batched saves: all seal /
+    post / time records in one run are flushed with a single save each."""
+    import glob
+    import json
+    try:
+        files = sorted(glob.glob(os.path.join(XALERT_OUTBOX_DIR, "*.json")))
+    except Exception:
+        return
+    if not files:
+        return
+    seals_changed = False
+    posts_changed = False
+    times_changed = False
+    for path in files:
+        try:
+            with open(path, encoding="utf-8") as f:
+                rec = json.load(f)
+        except Exception:
+            logger.warning(f"xalert_outbox: bad file, removing: {path}")
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            continue
+        if not isinstance(rec, dict):
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            continue
+        t = rec.get("type")
+        try:
+            if t == "seal":
+                ck, ms = rec.get("call_key", ""), int(rec.get("ms", 0) or 0)
+                if ck and ms > 0 and ms not in sent_milestones.get(ck, set()):
+                    sent_milestones.setdefault(ck, set()).add(ms)
+                    seals_changed = True
+            elif t == "unseal":
+                ck, ms = rec.get("call_key", ""), int(rec.get("ms", 0) or 0)
+                if ck and ms > 0 and ms in sent_milestones.get(ck, set()):
+                    sent_milestones[ck].discard(ms)
+                    seals_changed = True
+            elif t == "milestone_post":
+                ck = rec.get("call_key", "")
+                if ck and rec.get("post_id") is not None:
+                    milestone_posts.setdefault(ck, {})[str(rec.get("x_val"))] = rec["post_id"]
+                    posts_changed = True
+            elif t == "milestone_time":
+                ck = rec.get("call_key", "")
+                if ck and rec.get("ms") is not None and rec.get("at"):
+                    milestone_times.setdefault(ck, {})[str(rec.get("ms"))] = rec["at"]
+                    times_changed = True
+            elif t == "award_points":
+                try:
+                    await award_points_for_milestone(
+                        rec.get("channel", ""), rec.get("call_key", ""),
+                        int(rec.get("x_val", 0) or 0))
+                except Exception as e:
+                    logger.warning(f"xalert_outbox: award failed: {e}")
+            elif t == "alert_posted":
+                try:
+                    _inc_channel_post_count()
+                except Exception:
+                    pass
+            elif t == "hs_state":
+                try:
+                    cur = _hs_load()
+                    if isinstance(cur, dict) and isinstance(rec.get("state"), dict):
+                        cur.update(rec["state"])
+                        _hs_save(cur)
+                except Exception as e:
+                    logger.warning(f"xalert_outbox: hs_state failed: {e}")
+            elif t == "register_details":
+                try:
+                    m = _xalert_details_map()
+                    _rd_entry = {"call_key": rec.get("call_key", ""),
+                                 "x_val": rec.get("x_val"),
+                                 "kind": rec.get("kind", "x"),
+                                 "channel": rec.get("channel", ""),
+                                 "ca": rec.get("ca", ""),
+                                 "symbol": rec.get("symbol", "")}
+                    m[rec["sid"]] = _rd_entry
+                    # Legacy sid (pre-DEC04 bare call_key hash) so Details
+                    # links already posted keep resolving.
+                    if rec.get("legacy_sid") and rec["legacy_sid"] != rec["sid"]:
+                        m.setdefault(rec["legacy_sid"], _rd_entry)
+                    save_json(XALERT_DETAILS_FILE, m)
+                except Exception as e:
+                    logger.warning(f"xalert_outbox: register_details failed: {e}")
+            else:
+                logger.warning(f"xalert_outbox: unknown type {t!r}, removing")
+        except Exception as e:
+            # Leave the file: retry next run, do not lose the record.
+            logger.warning(f"xalert_outbox: record failed {path}: {e}")
+            continue
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+    try:
+        if seals_changed:
+            _save_milestones()
+        if posts_changed:
+            _save_milestone_posts()
+        if times_changed:
+            _save_milestone_times()
+    except Exception as e:
+        logger.warning(f"xalert_outbox: save failed: {e}")
+
+
+async def monbot_import_job(context):
+    import json
+    try:
+        with open(MONBOT_QUEUE_FILE, encoding="utf-8") as f:
+            queue = json.load(f) or {}
+    except FileNotFoundError:
+        return  # monbot abhi start nahi hua
+    except Exception as e:
+        logger.warning(f"monbot_import: read failed: {e}")
+        return
+    if not isinstance(queue, dict) or not queue:
+        return
+    try:
+        entries = sorted(queue.values(), key=lambda e: str(e.get("detected_at", "")))
+    except Exception:
+        entries = list(queue.values())
+    for entry in entries[:10]:  # max 10 per run, baaki agle second me
+        try:
+            if not isinstance(entry, dict):
+                continue
+            call_key = entry.get("call_key", "")
+            typ = entry.get("type", "x")
+            x_val = int(entry.get("x_val", 0) or 0)
+            call = tracked_calls.get(call_key)
+            if not call or x_val <= 0:
+                continue
+            # XALERTBOT_HANDOFF_NOV26: normal X alerts are posted by the
+            # separate xalertbot now - this job only imports dip entries.
+            # (Dip stays here until the dipbot handoff takes it over.)
+            if typ != "dip":
+                continue
+            if typ == "dip":
+                sent_dip = call.get("sent_dip_milestones")
+                if not isinstance(sent_dip, list):
+                    sent_dip = []
+                    call["sent_dip_milestones"] = sent_dip
+                if x_val in sent_dip:
+                    continue
+                try:
+                    call["dip_low"] = float(entry.get("dip_low", 0) or 0)
+                except (TypeError, ValueError):
+                    pass
+                sent_dip.append(x_val)
+                _save_tracked()
+                try:
+                    ok = await send_dip_alert(context.bot, call_key, call, x_val,
+                                              float(entry.get("cur_mc", 0) or 0))
+                except Exception as e:
+                    logger.warning(f"monbot_import: dip send failed {x_val}X {call_key}: {e}")
+                    ok = False
+                if ok:
+                    logger.info(f"monbot_import: dip posted {x_val}X {call_key}")
+                else:
+                    # send_dip_alert ne isay pending_dip me daal diya hai
+                    logger.info(f"monbot_import: dip held {x_val}X {call_key}")
+                continue
+            # X entry
+            sealed = sent_milestones.get(call_key, set())
+            if x_val in sealed:
+                continue
+            # GUARD re-check: live ratio abhi bhi level par hai ya nahi?
+            # Fetch fail ho to proceed karo (GUARD fallback: fetch failure
+            # par kabhi block nahi karna). Entry <= 0 ho to bhi proceed karo.
+            try:
+                live = await asyncio.wait_for(
+                    fetch_dexscreener(call.get("ca", ""), allow_alt=False,
+                                      retries=1, min_liquidity=0),
+                    timeout=4)
+            except Exception:
+                live = None
+            if live:
+                try:
+                    live_mc = float((live or {}).get("mcap", 0) or 0)
+                    entry_mc = float(call.get("entry_mc", 0) or 0)
+                except (TypeError, ValueError):
+                    live_mc, entry_mc = 0.0, 0.0
+                if entry_mc > 0 and live_mc > 0:
+                    live_ratio = live_mc / entry_mc
+                    if live_ratio < x_val:
+                        # Stale alert: token level se neeche aa gaya. Seal
+                        # karke discard karo (dobara queue nahi hoga).
+                        sent_milestones.setdefault(call_key, set()).add(x_val)
+                        _save_milestones()
+                        logger.info(
+                            f"monbot_import: GUARD discard {x_val}X "
+                            f"{call.get('symbol', '?')} live {live_ratio:.2f}x")
+                        continue
+            # SEAL FIRST, phir post karo (restart par dobara post na ho).
+            sent_milestones.setdefault(call_key, set()).add(x_val)
+            _save_milestones()
+            try:
+                await rt_enqueue_milestone(
+                    context.bot, call_key, call, x_val,
+                    entry.get("ms_mc_fmt", "N/A"),
+                    record_only=bool(entry.get("record_only", False)), delay=0)
+            except Exception as e:
+                logger.warning(f"monbot_import: enqueue failed {x_val}X {call_key}: {e}")
+                continue
+            logger.info(
+                f"monbot_import: posted {x_val}X {call.get('symbol', '?')} "
+                f"@{call.get('channel', '?')}")
+        except Exception as e:
+            logger.warning(f"monbot_import: skip entry: {e}")
+            continue
+
+
+# DIPBOT_HANDOFF_NOV26: dipbot ki queued dip milestones import karo + post karo.
+# Dipbot (separate bot) sirf DETECT karta hai aur apni file
+# /opt/dipbot/data/dipbot_queue.json me likhta hai. Yeh job woh file
+# har 1 second me READ karke main bot ke tracked_calls / sent_dip_milestones
+# se match karta hai, phir send_dip_alert se post karta hai (userbot-first,
+# premium emojis). Main bot hi posting + record writes ka malik hai. Dipbot
+# kabhi post nahi karta aur uske paas koi Telegram token / userbot session
+# nahi hai.
+# Exactly-once: SEAL FIRST (sent_dip_milestones + _save_tracked), phir post.
+# Send FAIL ho to UNSEAL kar do (seal hatao + pending clear + _save_tracked)
+# taake dipbot dobara queue kare (uski stale-entry prune 10 min me purani
+# entry hata deti hai, phir tick dobara fire karta hai). Pending retry job
+# (pending_dip_media_job) band hai, isliye unseal hi retry ka rasta hai.
+DIPBOT_QUEUE_FILE = "/opt/dipbot/data/dipbot_queue.json"
+
+
+async def dipbot_import_job(context):
+    import json
+    try:
+        with open(DIPBOT_QUEUE_FILE, encoding="utf-8") as f:
+            queue = json.load(f) or {}
+    except FileNotFoundError:
+        return  # dipbot abhi start nahi hua
+    except Exception as e:
+        logger.warning(f"dipbot_import: read failed: {e}")
+        return
+    if not isinstance(queue, dict) or not queue:
+        return
+    try:
+        entries = sorted(queue.values(), key=lambda e: str(e.get("detected_at", "")))
+    except Exception:
+        entries = list(queue.values())
+    for entry in entries[:10]:  # max 10 per run, baaki agle second me
+        try:
+            if not isinstance(entry, dict):
+                continue
+            call_key = entry.get("call_key", "")
+            x_val = int(entry.get("x_val", 0) or 0)
+            call = tracked_calls.get(call_key)
+            if not call or x_val <= 0:
+                continue
+            sent_dip = call.get("sent_dip_milestones")
+            if not isinstance(sent_dip, list):
+                sent_dip = []
+                call["sent_dip_milestones"] = sent_dip
+            if x_val in sent_dip:
+                continue  # already posted (sealed)
+            try:
+                call["dip_low"] = float(entry.get("dip_low", 0) or 0)
+            except (TypeError, ValueError):
+                pass
+            sent_dip.append(x_val)
+            _save_tracked()
+            # DIP_MEDIA_TOOBIG_PARK_DEC02: media known too-big for this level ->
+            # skip the send entirely (no error spam, stays sealed).
+            # A new /setdipmedia changes the file_id and un-parks it.
+            if _dip_media_is_bad(x_val):
+                logger.info(f"dipbot_import: dip {x_val}X {call_key} parked (media too big, awaiting /setdipmedia)")
+                continue
+            try:
+                ok = await send_dip_alert(context.bot, call_key, call, x_val,
+                                          float(entry.get("cur_mc", 0) or 0))
+            except Exception as e:
+                logger.warning(f"dipbot_import: dip send failed {x_val}X {call_key}: {e}")
+                ok = False
+            if ok:
+                logger.info(f"dipbot_import: dip posted {x_val}X {call_key}")
+            else:
+                # Send fail: UNSEAL taake dipbot dobara queue kare. Pending
+                # retry job band hai, isliye yeh hi retry ka rasta hai.
+                # send_dip_alert ne pending_dip me daal diya hoga; use bhi
+                # clear karo taake do raste na banein.
+                try:
+                    if x_val in sent_dip:
+                        sent_dip.remove(x_val)
+                except (TypeError, ValueError):
+                    pass
+                try:
+                    _dip_clear_pending(call_key, x_val)
+                except Exception:
+                    pass
+                _save_tracked()
+                logger.info(f"dipbot_import: dip held {x_val}X {call_key} (unsealed, dipbot will re-queue)")
+        except Exception as e:
+            logger.warning(f"dipbot_import: skip entry: {e}")
+            continue
+
+
 async def monitoring_job(context: ContextTypes.DEFAULT_TYPE):
     """Runs every second (real-time). Fills dex_pending entry data and fires milestone alerts.
 
@@ -5092,6 +6239,10 @@ async def monitoring_job(context: ContextTypes.DEFAULT_TYPE):
     every second no matter how many other tokens are being tracked."""
     global _MON_RUNNING, _PRIO_MON_RUNNING, _MON_LAST_TICK_ENTERED, _PRIO_MON_LAST_TICK_ENTERED
     prio_mode = getattr(getattr(context, "job", None), "data", None) == "priority"
+    # MONBOT_MODE_NOV24: X-milestone detection moved to the separate monbot.
+    # This bot only posts alerts via monbot_import_job.
+    if os.environ.get("MONBOT_MODE") == "1":
+        return
     if prio_mode:
         if _PRIO_MON_RUNNING:
             return
@@ -5176,6 +6327,11 @@ async def _bulk_lane_watchdog_job(context: ContextTypes.DEFAULT_TYPE):
     few seconds of downtime the restart itself takes, versus alerts silently
     not posting until a human notices and restarts manually.
     """
+    # MONBOT_MODE_NOV24: monitoring is OFF on this bot by design, so the
+    # bulk lane will never tick again. Without this return the watchdog
+    # would call os._exit(1) after 45s and the bot would restart-loop.
+    if os.environ.get("MONBOT_MODE") == "1":
+        return
     now = time.time()
     bulk_stuck_for = now - _MON_LAST_TICK_ENTERED
     prio_stuck_for = now - _PRIO_MON_LAST_TICK_ENTERED
@@ -5201,7 +6357,56 @@ async def _bulk_lane_watchdog_job(context: ContextTypes.DEFAULT_TYPE):
     os._exit(1)
 
 
+# FINAL_NOV23: seal every milestone <= each call's best_x once per
+# process, on the first monitoring tick. A restart can never re-fire an
+# old milestone even if sent_milestones.json went stale or corrupt.
+_FINAL_SEALED = False
+
+
+def _seal_past_milestones_once():
+    global _FINAL_SEALED
+    if _FINAL_SEALED:
+        return
+    _FINAL_SEALED = True
+    try:
+        _ms_list = get_milestones()
+    except Exception:
+        return
+    _n = 0
+    try:
+        for _ck, _call in list(tracked_calls.items()):
+            try:
+                _entry = float(_call.get("entry_mc", 0) or 0)
+                _peak = float(_call.get("peak_mc", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if _entry <= 0 or _peak <= 0:
+                # PERM_NOV23: corrupted record (no peak/entry) — seal to
+                # 100x like the v2 rebuild did, so a restart can never
+                # re-fire its old milestones.
+                _s = sent_milestones.setdefault(_ck, set())
+                for _m in _ms_list:
+                    if _m <= 100 and _m not in _s:
+                        _s.add(int(_m))
+                        _n += 1
+                continue
+            _bx = _peak / _entry
+            if _bx < 2:
+                continue
+            _s = sent_milestones.setdefault(_ck, set())
+            for _m in _ms_list:
+                if _m <= _bx and _m not in _s:
+                    _s.add(int(_m))
+                    _n += 1
+        if _n:
+            _save_milestones()
+            logger.info(f"FINAL_NOV23: startup seal: sealed {_n} past milestones")
+    except Exception as e:
+        logger.error(f"FINAL_NOV23: startup seal failed: {e}")
+
+
 async def _monitoring_job_body(context: ContextTypes.DEFAULT_TYPE, prio_mode: bool):
+    _seal_past_milestones_once()
     # MONSPLIT_NOV23: bulk (non-priority) lane runs every 5th tick (10s)
     # instead of every 2s, so CPU drops ~70%. Priority lane (1s) is
     # untouched — champion/special X alerts stay fast.
@@ -5324,7 +6529,7 @@ async def _monitoring_job_body(context: ContextTypes.DEFAULT_TYPE, prio_mode: bo
 
         max_checks = max(20, int(os.environ.get(
             "MONITOR_PRIORITY_MAX_CHECKS_PER_TICK" if prio_mode else "MONITOR_MAX_CHECKS_PER_TICK",
-            "130" if prio_mode else "110") or (130 if prio_mode else 110)))
+            "130" if prio_mode else "60") or (130 if prio_mode else 60)))  # PERM_NOV23: bulk 110->60 so the lane never wedges and dropped calls stay at 2s
         # regular (purani calls) ke liye slots GUARANTEED — urgent unhe kabhi starve nahi kar sakta
         reg_reserve = min(len(regular), max(10, int(max_checks * REGULAR_MIN_SHARE))) if regular else 0
         urgent_cap = max(10, max_checks - reg_reserve)
@@ -6083,14 +7288,12 @@ async def _monitoring_job_body(context: ContextTypes.DEFAULT_TYPE, prio_mode: bo
                     else:
                         return []
 
-                # -- DIP PROFIT (DIP_PROFIT_NOV22) --
-                # Dip low track karo aur due dip milestones fire karo. Normal
-                # X milestones se bilkul alag: apna media, apna template,
-                # koi points nahi. Entry gate se guzar chuka hai yahan tak.
-                try:
-                    await _dip_check_tick(bot, call_key, call, cur_mc)
-                except Exception as _e_dip:
-                    logger.warning(f"dip check skipped {call_key}: {_e_dip}")
+                # -- DIP PROFIT (DIPBOT_HANDOFF_NOV26) --
+                # Dip detection ab dipbot (separate bot) karta hai. Main bot
+                # yahan dip check nahi karta. Dipbot ki queue
+                # /opt/dipbot/data/dipbot_queue.json se dipbot_import_job
+                # import karke post karta hai. /testdip ab bhi yahin kaam
+                # karta hai (send_dip_alert untouched).
                 # ── Which milestones fire on this tick? ──────────────────────
                 # Milestones fire on the PEAK, so a token that spikes between
                 # two ticks and dumps still gets its real X recorded.
@@ -6205,6 +7408,18 @@ async def _monitoring_job_body(context: ContextTypes.DEFAULT_TYPE, prio_mode: bo
         # (Skipped in the 1-second priority fast lane — it must stay lightweight.)
         if not prio_mode:
             cutoff_fail = datetime.utcnow() - timedelta(hours=CALL_FAIL_HOURS)
+            # CPU_NOV24: load points once per tick, skip already-deducted calls
+            _ded = {}
+            try:
+                _lcp = globals().get('load_channel_points')
+                if _lcp is None:
+                    import core as _core_m
+                    _lcp = _core_m.load_channel_points
+                for _ch, _e in _lcp().items():
+                    if isinstance(_e, dict):
+                        _ded[str(_ch).lower()] = set(_e.get('deducted_calls', []) or [])
+            except Exception:
+                _ded = None
             for call_key, call in list(tracked_calls.items()):
                 if 2 in sent_milestones.get(call_key, set()):
                     continue
@@ -6213,6 +7428,8 @@ async def _monitoring_job_body(context: ContextTypes.DEFAULT_TYPE, prio_mode: bo
                     continue
                 try:
                     if datetime.fromisoformat(ts_str) < cutoff_fail:
+                        if _ded is not None and call_key in _ded.get(str(call["channel"]).lower(), ()):
+                            continue
                         await deduct_points_for_failed_call(call["channel"], call_key)
                 except Exception:
                     pass
@@ -6241,3 +7458,5 @@ except Exception:
 
 # NAMECAP_ALL_NOV17
 # SIGNAL_NAMECAP_NOV17
+
+# HYPE_CHAIN_NOV30 applied
