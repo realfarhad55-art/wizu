@@ -187,6 +187,673 @@ DM_ALERTS_TEXT = (
     '<b>Send <code>/unsubscribe @channel</code> to unsub.</b>'
 )
 
+
+# ── DM Alert Settings (DM_ALERT_SETTINGS_NOV25) ─────────────────────────────
+# Owner spec Nov 25: D.M Alert button opens a settings screen (Milestone
+# Alerts / DIP Alerts / Back). Milestone screen offers All / Standard /
+# Major / Disable with tick/cross and saves the choice per user in
+# data/dm_alert_prefs.json (helpers live in x_alert.py, same namespace).
+# DIP screen built by DM_ALERT_SETTINGS2_NOV25 (same pattern as Milestone).
+# Settings replies use config["command_media"]["dm_settings"]
+# (set via /setdmmedia); if empty, replies are text-only.
+DMSET_EMOJI_MAIN = 5888670372093502546     # header + first 2 buttons
+DMSET_EMOJI_SECTION = 5260426225599405269  # section headers
+DMSET_TICK_EMOJI_ID = 4958610528588008305
+DMSET_CROSS_EMOJI_ID = 5314430517314075350
+
+DMSET_MAIN_TEXT = (
+    f'{PE_CRYSTAL} <b>DM ALERT Settings</b>\n\n'
+    'Choose which alerts WIZARD SCAN forwards directly to your DMs, and '
+    'customize your notification preferences to stay updated on the milestones '
+    'and activity that matter most to you.\n\n'
+    f'{PE_WAND} <b>Milestone Alerts</b>\n\n'
+    'To configure your normal X alerts, click the Milestone Alerts button and '
+    'set your preferred milestones according to your needs.\n\n'
+    f'{PE_WAND} <b>DIP Profit Alerts</b>\n\n'
+    "We've added a new Dip Profit feature! You can configure its settings as "
+    'well. Simply click the DIP Alerts button to set your preferences.'
+)
+
+DMSET_MILESTONE_TEXT = (
+    f'{PE_CRYSTAL} <b>Customize Your X Alert Preferences</b>\n\n'
+    'Click the buttons below to select your preferred X alert notifications.\n\n'
+    f'{PE_WAND} <b>All X Alerts</b>\n\n'
+    "With the All X Alerts button, you'll receive every X milestone alert "
+    'directly in your DMs.\n\n'
+    f'{PE_WAND} <b>Standard Milestones</b>\n\n'
+    'Receive alerts at 2X, 5X, 10X, 15X, 20X, 25X, 30X and every 5X milestone '
+    'up to 100X, followed by 200X, 300X and beyond.\n\n'
+    f'{PE_WAND} <b>Major Milestones</b>\n\n'
+    'Receive fewer notifications at major milestones: 2X, 10X, 20X, 50X, 100X, '
+    '200X, 300X and beyond.\n\n'
+    f'{PE_WAND} <b>Disable X Alerts</b>\n\n'
+    'Stop receiving all X milestone alerts in your DMs.'
+)
+
+
+def _dmset_main_kb(channel=None):
+    suffix = ("_" + channel) if channel else ""
+    return InlineKeyboardMarkup([
+        [_icon_kb("Milestone Alerts", DMSET_EMOJI_MAIN, callback_data="dmset_milestone" + suffix)],
+        [_icon_kb("DIP Alerts", DMSET_EMOJI_MAIN, callback_data="dmset_dip" + suffix)],
+        [InlineKeyboardButton("Back", callback_data="dmset_pick")],
+    ])
+
+
+def _dmset_milestone_kb(uid, channel=None):
+    cur = dm_alert_x_choice(uid, channel)
+    def _opt(label, choice):
+        icon = DMSET_TICK_EMOJI_ID if cur == choice else DMSET_CROSS_EMOJI_ID
+        cb = "dmset_x_" + choice + ("@" + channel if channel else "")
+        return _icon_kb(label, icon, callback_data=cb)
+    suffix = ("_" + channel) if channel else ""
+    return InlineKeyboardMarkup([
+        [_opt("All X Alerts", "all"), _opt("Standard Milestones", "standard")],
+        [_opt("Major Milestones", "major"), _opt("Disable X Alerts", "disable")],
+        [InlineKeyboardButton("DIP ALERT Setting", callback_data="dmset_dip" + suffix),
+         InlineKeyboardButton("BACK", callback_data="dmset_main" + suffix)],
+    ])
+
+
+async def _dmset_show_main(query, channel=None):
+    # DM_ALERT_SETTINGS4_NOV25: the "Channel: @Name" line was removed by
+    # owner order (it did not look right on the page). The picker already
+    # tells the user which channel they picked; callbacks still carry it.
+    await _send_screen(query, "dm_settings", DMSET_MAIN_TEXT, _dmset_main_kb(channel),
+                       media_cmd="dm_settings")
+
+
+async def _dmset_show_milestone(query, channel=None):
+    # DM_ALERT_SETTINGS4_NOV25: "Channel: @Name" line removed (owner order).
+    await _send_screen(query, "dm_settings", DMSET_MILESTONE_TEXT,
+                       _dmset_milestone_kb(query.from_user.id, channel),
+                       media_cmd="dm_settings")
+
+
+# ── DIP Alert Settings screen (DM_ALERT_SETTINGS2_NOV25) ────────────────────
+# Same pattern as the Milestone screen: same emojis (PE_CRYSTAL header,
+# PE_WAND sections), same bold headers, same blank line below each header,
+# same tick/cross on the 4 option buttons. Choice saved per user in
+# data/dm_alert_prefs.json under key "dip" (helpers live in x_alert.py).
+DMSET_DIP_TEXT = (
+    f'{PE_CRYSTAL} <b>Customize Your Dip Profit Alert Preferences</b>\n\n'
+    'Choose how WIZARD SCAN forwards Dip Profit milestone alerts directly to '
+    'your DMs. Select the notification frequency that best suits your preferences.\n\n'
+    f'{PE_WAND} <b>All Dip Alerts</b>\n\n'
+    'Receive every available Dip Profit milestone alert, including 2X, 3X, 4X, '
+    '5X, 6X and all subsequent milestones.\n\n'
+    f'{PE_WAND} <b>Standard Dip Alerts</b>\n\n'
+    'Receive alerts at 2X, 5X, 10X, 15X, 20X, 25X, 30X and every 5X milestone '
+    'up to 100X, followed by 200X, 300X and beyond.\n\n'
+    f'{PE_WAND} <b>Major Dip Alerts</b>\n\n'
+    'Receive fewer notifications at major milestones: 2X, 10X, 20X, 30X, 50X, '
+    '100X, 200X, 300X and beyond.\n\n'
+    f'{PE_WAND} <b>Disable Dip Alerts</b>\n\n'
+    'Stop receiving all Dip Profit milestone alerts in your DMs.'
+)
+
+
+def _dmset_dip_kb(uid, channel=None):
+    cur = dm_alert_dip_choice(uid, channel)
+    def _opt(label, choice):
+        icon = DMSET_TICK_EMOJI_ID if cur == choice else DMSET_CROSS_EMOJI_ID
+        cb = "dmset_dip_" + choice + ("@" + channel if channel else "")
+        return _icon_kb(label, icon, callback_data=cb)
+    suffix = ("_" + channel) if channel else ""
+    return InlineKeyboardMarkup([
+        [_opt("All Dip Alerts", "all"), _opt("Standard Dip Alerts", "standard")],
+        [_opt("Major Dip Alerts", "major"), _opt("Disable Dip Alerts", "disable")],
+        [InlineKeyboardButton("BACK", callback_data="dmset_main" + suffix)],
+    ])
+
+
+async def _dmset_show_dip(query, channel=None):
+    # DM_ALERT_SETTINGS4_NOV25: "Channel: @Name" line removed (owner order).
+    await _send_screen(query, "dm_settings", DMSET_DIP_TEXT,
+                       _dmset_dip_kb(query.from_user.id, channel),
+                       media_cmd="dm_settings")
+
+
+# ── Channel Picker (DM_ALERT_SETTINGS3_NOV25) ─────────────────────────────
+# D.M Alert opens this FIRST: which channel do you want alerts for? One
+# button per channel the user subscribed to (channel_subs.json - the same
+# source the X-alert forward uses), plus Add Channel. Level choices are
+# saved per user per channel; the settings screens show "Channel: @Name".
+DMSET_PICKER_TEXT = (
+    f'{PE_CRYSTAL} <b>Which channel do you want alerts for?</b>\n\n'
+    'Pick a channel below to set its DM alert preferences. '
+    'Tap Add Channel to follow a new one.'
+)
+
+DMSET_PICKER_EMPTY_TEXT = (
+    f'{PE_CRYSTAL} <b>Which channel do you want alerts for?</b>\n\n'
+    "You haven't subscribed to any channel yet. "
+    'Use /subscribe @channel to follow a channel, then come back here to set its alerts.'
+)
+
+DMSET_ADD_TEXT = (
+    f'{PE_CRYSTAL} <b>Add Channel</b>\n\n'
+    'Send the channel username, like @channel.\n\n'
+    "I'll subscribe you and bring you back here to set its alerts. "
+    'Send /cancel to go back.'
+)
+
+
+def _dmset_user_channels(uid):
+    # Channels this user subscribed to (channel_subs.json). Sorted lowercase names.
+    try:
+        uid_i = int(uid)
+    except Exception:
+        return []
+    subs = load_channel_subs() or {}
+    mine = set()
+    for ch, uids in subs.items():
+        for x in (uids or []):
+            try:
+                if int(x) == uid_i:
+                    mine.add(str(ch).lstrip("@").lower())
+                    break
+            except Exception:
+                continue
+    return sorted(mine)
+
+
+def _dmset_picker_content(uid):
+    mine = _dmset_user_channels(uid)
+    if mine:
+        rows = [[InlineKeyboardButton("@" + _display_handle(ch),
+                                      callback_data="dmset_ch_" + ch)]
+                for ch in mine]
+        kb = InlineKeyboardMarkup(
+            rows + [[InlineKeyboardButton("➕ Add Channel", callback_data="dmset_add")],
+                    [_back_btn()]])
+        return DMSET_PICKER_TEXT, kb
+    return DMSET_PICKER_EMPTY_TEXT, InlineKeyboardMarkup([
+        [InlineKeyboardButton("➕ Add Channel", callback_data="dmset_add")],
+        [_back_btn()],
+    ])
+
+
+async def _dmset_show_picker(query):
+    text, kb = _dmset_picker_content(query.from_user.id)
+    await _send_screen(query, "dm_settings", text, kb, media_cmd="dm_settings")
+
+
+async def _dmset_show_add(query):
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("Back", callback_data="dmset_pick")]])
+    await _send_screen(query, "dm_settings", DMSET_ADD_TEXT, kb, media_cmd="dm_settings")
+
+
+async def _dmset_reply_picker(msg, uid):
+    # Send the Channel Picker as a plain reply (the Add Channel flow ends
+    # with a Message, not a callback query, so _send_screen cannot be used).
+    text, kb = _dmset_picker_content(uid)
+    text, _ents = _stored_text_entities(text, "")
+    bm = get_command_media("dm_settings")
+    if bm and bm.get("file_id"):
+        try:
+            if bm.get("type") == "photo":
+                if _ents:
+                    await msg.reply_photo(photo=bm["file_id"], caption=text,
+                                          caption_entities=_ents, reply_markup=kb)
+                else:
+                    await msg.reply_photo(photo=bm["file_id"], caption=text,
+                                          parse_mode="HTML", reply_markup=kb)
+            else:
+                if _ents:
+                    await msg.reply_video(video=bm["file_id"], caption=text,
+                                          caption_entities=_ents, reply_markup=kb)
+                else:
+                    await msg.reply_video(video=bm["file_id"], caption=text,
+                                          parse_mode="HTML", reply_markup=kb)
+            return
+        except Exception:
+            pass
+    if _ents:
+        await msg.reply_text(text, entities=_ents, reply_markup=kb,
+                             disable_web_page_preview=True)
+    else:
+        await msg.reply_text(text, parse_mode="HTML", reply_markup=kb,
+                             disable_web_page_preview=True)
+
+
+async def dmset_on_add_channel_text(update, context):
+    # User tapped Add Channel and sent a channel username. Subscribe them
+    # with the SAME /subscribe logic (cmd_subscribe is called, not
+    # re-implemented), then show the Channel Picker with the new channel.
+    # Returns True when the message was consumed.
+    msg = update.message
+    text = (msg.text or "").strip()
+    if not text:
+        return False
+    if text.lower() in ("/cancel", "cancel"):
+        context.user_data.pop("dmset_add_channel", None)
+        await _dmset_reply_picker(msg, update.effective_user.id)
+        return True
+    channel = _norm_channel_arg(text)
+    tracked = [c.lower() for c in load_channels()]
+    if not channel or channel not in tracked:
+        await msg.reply_text(
+            "I couldn't find that channel. Check the username and try again.",
+            parse_mode="HTML")
+        return True
+    # Same subscribe logic as /subscribe - do not re-implement it.
+    context.args = [channel]
+    await cmd_subscribe(update, context)
+    context.user_data.pop("dmset_add_channel", None)
+    await _dmset_reply_picker(msg, update.effective_user.id)
+    return True
+
+
+# ── Channel Alert Settings (DM_ALERT_SETTINGS4_NOV25) ─────────────────────
+# Same screens as DM Alert Settings (same text shape, same tick/cross, same
+# English), but the choices govern CHANNEL forwards (posts forwarded TO a
+# channel), not DM forwards. Replaces /linkme (all levels) and /linksmart
+# (solid tiers only), both removed by this patch. The Channel Alerts button
+# lives in All Commands (build_command_keyboard, core.py).
+# Choices are saved per CHANNEL in data/dm_alert_prefs.json under the
+# top-level "channel" key: {"channel": {"<channel>": {"x": ..., "dip": ...}}}
+# (helpers in x_alert.py). The picker lists LINKED channels the user owns
+# (kol_owners) - bot owners see every linked channel. Add Channel links a
+# new channel with the SAME admin check /linkme used, then reopens the
+# picker. Media: config["command_media"]["channel_alerts"] via
+# /setchannelmedia; text-only if unset.
+CHALERT_MAIN_TEXT = (
+    f'{PE_CRYSTAL} <b>CHANNEL ALERT Settings</b>\n\n'
+    'Choose which alerts WIZARD SCAN forwards directly to your channel, and '
+    'customize your notification preferences to stay updated on the milestones '
+    'and activity that matter most to your community.\n\n'
+    f'{PE_WAND} <b>Milestone Alerts</b>\n\n'
+    'To configure your normal X alerts, click the Milestone Alerts button and '
+    'set your preferred milestones according to your needs.\n\n'
+    f'{PE_WAND} <b>DIP Profit Alerts</b>\n\n'
+    "We've added a new Dip Profit feature! You can configure its settings as "
+    'well. Simply click the DIP Alerts button to set your preferences.'
+)
+
+CHALERT_MILESTONE_TEXT = (
+    f'{PE_CRYSTAL} <b>Customize Your X Alert Preferences</b>\n\n'
+    'Click the buttons below to select your preferred X alert notifications.\n\n'
+    f'{PE_WAND} <b>All X Alerts</b>\n\n'
+    'With the All X Alerts button, your channel will receive every X milestone '
+    'alert.\n\n'
+    f'{PE_WAND} <b>Standard Milestones</b>\n\n'
+    'Receive alerts at 2X, 5X, 10X, 15X, 20X, 25X, 30X and every 5X milestone '
+    'up to 100X, followed by 200X, 300X and beyond.\n\n'
+    f'{PE_WAND} <b>Major Milestones</b>\n\n'
+    'Receive fewer notifications at major milestones: 2X, 10X, 20X, 50X, 100X, '
+    '200X, 300X and beyond.\n\n'
+    f'{PE_WAND} <b>Disable X Alerts</b>\n\n'
+    'Stop receiving all X milestone alerts in your channel.'
+)
+
+CHALERT_DIP_TEXT = (
+    f'{PE_CRYSTAL} <b>Customize Your Dip Profit Alert Preferences</b>\n\n'
+    'Choose how WIZARD SCAN forwards Dip Profit milestone alerts directly to '
+    'your channel. Select the notification frequency that best suits your preferences.\n\n'
+    f'{PE_WAND} <b>All Dip Alerts</b>\n\n'
+    'Receive every available Dip Profit milestone alert, including 2X, 3X, 4X, '
+    '5X, 6X and all subsequent milestones.\n\n'
+    f'{PE_WAND} <b>Standard Dip Alerts</b>\n\n'
+    'Receive alerts at 2X, 5X, 10X, 15X, 20X, 25X, 30X and every 5X milestone '
+    'up to 100X, followed by 200X, 300X and beyond.\n\n'
+    f'{PE_WAND} <b>Major Dip Alerts</b>\n\n'
+    'Receive fewer notifications at major milestones: 2X, 10X, 20X, 30X, 50X, '
+    '100X, 200X, 300X and beyond.\n\n'
+    f'{PE_WAND} <b>Disable Dip Alerts</b>\n\n'
+    'Stop receiving all Dip Profit milestone alerts in your channel.'
+)
+
+CHALERT_PICKER_TEXT = (
+    f'{PE_CRYSTAL} <b>Which channel do you want alerts for?</b>\n\n'
+    'Pick a channel below to set its Channel Alert preferences. '
+    'Tap Add Channel to link a new one.'
+)
+
+CHALERT_PICKER_EMPTY_TEXT = (
+    f'{PE_CRYSTAL} <b>Which channel do you want alerts for?</b>\n\n'
+    "You haven't linked any channel yet. "
+    'Tap Add Channel to link one, then come back here to set its alerts.'
+)
+
+CHALERT_ADD_TEXT = (
+    f'{PE_CRYSTAL} <b>Add Channel</b>\n\n'
+    'Send the channel username, like @channel.\n\n'
+    "I'll link it and bring you back here to set its alerts. "
+    'Send /cancel to go back.'
+)
+
+
+def _chalert_main_kb(channel=None):
+    suffix = ("_" + channel) if channel else ""
+    return InlineKeyboardMarkup([
+        [_icon_kb("Milestone Alerts", DMSET_EMOJI_MAIN, callback_data="chalert_milestone" + suffix)],
+        [_icon_kb("DIP Alerts", DMSET_EMOJI_MAIN, callback_data="chalert_dip" + suffix)],
+        [InlineKeyboardButton("Back", callback_data="chalert_pick")],
+    ])
+
+
+def _chalert_milestone_kb(channel=None):
+    cur = channel_alert_x_choice(channel)
+    def _opt(label, choice):
+        icon = DMSET_TICK_EMOJI_ID if cur == choice else DMSET_CROSS_EMOJI_ID
+        cb = "chalert_x_" + choice + ("@" + channel if channel else "")
+        return _icon_kb(label, icon, callback_data=cb)
+    suffix = ("_" + channel) if channel else ""
+    return InlineKeyboardMarkup([
+        [_opt("All X Alerts", "all"), _opt("Standard Milestones", "standard")],
+        [_opt("Major Milestones", "major"), _opt("Disable X Alerts", "disable")],
+        [InlineKeyboardButton("DIP ALERT Setting", callback_data="chalert_dip" + suffix),
+         InlineKeyboardButton("BACK", callback_data="chalert_main" + suffix)],
+    ])
+
+
+def _chalert_dip_kb(channel=None):
+    cur = channel_alert_dip_choice(channel)
+    def _opt(label, choice):
+        icon = DMSET_TICK_EMOJI_ID if cur == choice else DMSET_CROSS_EMOJI_ID
+        cb = "chalert_dip_" + choice + ("@" + channel if channel else "")
+        return _icon_kb(label, icon, callback_data=cb)
+    suffix = ("_" + channel) if channel else ""
+    return InlineKeyboardMarkup([
+        [_opt("All Dip Alerts", "all"), _opt("Standard Dip Alerts", "standard")],
+        [_opt("Major Dip Alerts", "major"), _opt("Disable Dip Alerts", "disable")],
+        [InlineKeyboardButton("BACK", callback_data="chalert_main" + suffix)],
+    ])
+
+
+async def _chalert_show_main(query, channel=None):
+    await _send_screen(query, "channel_alerts", CHALERT_MAIN_TEXT, _chalert_main_kb(channel),
+                       media_cmd="channel_alerts")
+
+
+async def _chalert_show_milestone(query, channel=None):
+    await _send_screen(query, "channel_alerts", CHALERT_MILESTONE_TEXT,
+                       _chalert_milestone_kb(channel),
+                       media_cmd="channel_alerts")
+
+
+async def _chalert_show_dip(query, channel=None):
+    await _send_screen(query, "channel_alerts", CHALERT_DIP_TEXT,
+                       _chalert_dip_kb(channel),
+                       media_cmd="channel_alerts")
+
+
+def _chalert_user_channels(uid):
+    # KOL_BROADCAST_NOV25: the Channel/KOL Alert picker is for a channel
+    # OWNER to set THEIR OWN channel's alert preferences. It lists ONLY
+    # linked channels this user owns (kol_owners). The old code returned
+    # EVERY linked channel for the bot owner/admin - that is why ~139 KOL
+    # channels showed in Real's picker. Owners never see other owners'
+    # channels here; a channel with no recorded owner shows for nobody
+    # (Add Channel links it and records the linker as owner).
+    try:
+        uid_i = int(uid)
+    except Exception:
+        return []
+    linked = load_linked_channels() or {}
+    owners = load_kol_owners() or {}
+    mine = set()
+    for ch in linked.keys():
+        try:
+            if int(owners.get(str(ch).lstrip("@").lower())) == uid_i:
+                mine.add(str(ch).lstrip("@").lower())
+        except Exception:
+            continue
+    return sorted(mine)
+
+
+async def _chalert_user_channels_async(bot, uid):
+    # KOL_BROADCAST_NOV25: link-owner list PLUS the creator fallback.
+    # A linked channel with NO recorded owner still shows for the user who
+    # created the channel (checked via getChatAdministrators). This covers
+    # Real's own channels if someone else linked them, and old links made
+    # before kol_owners existed. Best-effort and bounded: a failed lookup
+    # just leaves the channel out, and the whole check times out in 15s
+    # so a slow network cannot hang the picker.
+    mine = set(_chalert_user_channels(uid))
+    if bot is None:
+        return sorted(mine)
+    try:
+        uid_i = int(uid)
+    except Exception:
+        return sorted(mine)
+    linked = load_linked_channels() or {}
+    owners = load_kol_owners() or {}
+    unknown = [str(c).lstrip("@").lower() for c in linked.keys()
+               if str(c).lstrip("@").lower() not in owners]
+    if not unknown:
+        return sorted(mine)
+
+    _sem = asyncio.Semaphore(10)
+
+    async def _is_creator(ch):
+        async with _sem:
+            try:
+                admins = await bot.get_chat_administrators(f"@{ch}")
+                for m in admins or []:
+                    u = getattr(m, "user", None)
+                    if (getattr(m, "status", "") == "creator" and u is not None
+                            and int(getattr(u, "id", -1)) == uid_i):
+                        return ch
+            except Exception:
+                pass
+            return None
+
+    try:
+        found = await asyncio.wait_for(
+            asyncio.gather(*[_is_creator(c) for c in unknown]),
+            timeout=15)
+    except Exception:
+        found = []
+    for ch in found:
+        if ch:
+            mine.add(ch)
+    return sorted(mine)
+
+
+def _chalert_picker_content(uid, mine=None):
+    # KOL_BROADCAST_NOV25: mine can be passed in (async owner list).
+    if mine is None:
+        mine = _chalert_user_channels(uid)
+    if mine:
+        rows = [[InlineKeyboardButton("@" + _display_handle(ch),
+                                      callback_data="chalert_ch_" + ch)]
+                for ch in mine]
+        kb = InlineKeyboardMarkup(
+            rows + [[InlineKeyboardButton("➕ Add Channel", callback_data="chalert_add")],
+                    [_back_btn()]])
+        return CHALERT_PICKER_TEXT, kb
+    return CHALERT_PICKER_EMPTY_TEXT, InlineKeyboardMarkup([
+        [InlineKeyboardButton("➕ Add Channel", callback_data="chalert_add")],
+        [_back_btn()],
+    ])
+
+
+async def _chalert_show_picker(query, bot=None):
+    # KOL_BROADCAST_NOV25: owner-only list (link owner + creator fallback).
+    bot = bot or getattr(query, "bot", None)
+    mine = await _chalert_user_channels_async(bot, query.from_user.id)
+    text, kb = _chalert_picker_content(query.from_user.id, mine)
+    await _send_screen(query, "channel_alerts", text, kb, media_cmd="channel_alerts")
+
+
+async def _chalert_show_add(query):
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("Back", callback_data="chalert_pick")]])
+    await _send_screen(query, "channel_alerts", CHALERT_ADD_TEXT, kb, media_cmd="channel_alerts")
+
+
+async def _chalert_reply_picker(msg, uid, bot=None):
+    # Send the Channel Picker as a plain reply (the Add Channel flow ends
+    # with a Message, not a callback query, so _send_screen cannot be used).
+    # KOL_BROADCAST_NOV25: owner-only list (link owner + creator fallback).
+    bot = bot or getattr(msg, "bot", None)
+    mine = await _chalert_user_channels_async(bot, uid)
+    text, kb = _chalert_picker_content(uid, mine)
+    text, _ents = _stored_text_entities(text, "")
+    bm = get_command_media("channel_alerts")
+    if bm and bm.get("file_id"):
+        try:
+            if bm.get("type") == "photo":
+                if _ents:
+                    await msg.reply_photo(photo=bm["file_id"], caption=text,
+                                          caption_entities=_ents, reply_markup=kb)
+                else:
+                    await msg.reply_photo(photo=bm["file_id"], caption=text,
+                                          parse_mode="HTML", reply_markup=kb)
+            else:
+                if _ents:
+                    await msg.reply_video(video=bm["file_id"], caption=text,
+                                          caption_entities=_ents, reply_markup=kb)
+                else:
+                    await msg.reply_video(video=bm["file_id"], caption=text,
+                                          parse_mode="HTML", reply_markup=kb)
+            return
+        except Exception:
+            pass
+    if _ents:
+        await msg.reply_text(text, entities=_ents, reply_markup=kb,
+                             disable_web_page_preview=True)
+    else:
+        await msg.reply_text(text, parse_mode="HTML", reply_markup=kb,
+                             disable_web_page_preview=True)
+
+
+async def chalert_on_add_channel_text(update, context):
+    # User tapped Add Channel and sent a channel username. Link it with the
+    # SAME admin check /linkme used (requester must be an admin; a private
+    # channel skips the check and is trusted), then show the Channel Picker
+    # with the new channel. Returns True when the message was consumed.
+    msg = update.message
+    text = (msg.text or "").strip()
+    if not text:
+        return False
+    if text.lower() in ("/cancel", "cancel"):
+        context.user_data.pop("chalert_add_channel", None)
+        await _chalert_reply_picker(msg, update.effective_user.id, context.bot)
+        return True
+    channel = _norm_channel_arg(text)
+    tracked = [c.lower() for c in load_channels()]
+    if not channel or channel not in tracked:
+        await msg.reply_text(
+            "I couldn't find that channel. Check the username and try again.",
+            parse_mode="HTML")
+        return True
+    u = update.effective_user
+    is_admin = False
+    try:
+        member = await context.bot.get_chat_member(f"@{channel}", u.id)
+        if member.status in ("administrator", "creator"):
+            is_admin = True
+    except Exception:
+        pass  # Channel may be private - skip admin check, trust the user
+    if not is_admin:
+        await msg.reply_text(
+            f"Only admins of @{channel} can change its Channel Alert settings.\n\n"
+            "Please make sure you are an admin of this channel and "
+            "@WIZARD_SCAN_BOT is also added as admin with post permission.",
+            parse_mode="HTML")
+        return True
+    linked = load_linked_channels()
+    linked[channel] = f"@{channel}"
+    save_linked_channels(linked)
+    kol_owners = load_kol_owners()
+    kol_owners[channel] = u.id
+    save_kol_owners(kol_owners)
+    context.user_data.pop("chalert_add_channel", None)
+    await _chalert_reply_picker(msg, update.effective_user.id, context.bot)
+    return True
+
+
+@owner_only
+async def cmd_setchannelmedia(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Reply to a photo/video with /setchannelmedia to set the media shown on
+    # every Channel Alert Settings reply. Stored in
+    # config["command_media"]["channel_alerts"]. English replies (user rule).
+    msg = update.message
+    reply = msg.reply_to_message
+    if not reply:
+        await msg.reply_text(
+            "📸 Reply to a photo or video with <code>/setchannelmedia</code>.",
+            parse_mode="HTML")
+        return
+    if reply.video:
+        fid = reply.video.file_id; ftype = "video"
+    elif reply.photo:
+        fid = reply.photo[-1].file_id; ftype = "photo"
+    elif reply.document and reply.document.mime_type and reply.document.mime_type.startswith("video"):
+        fid = reply.document.file_id; ftype = "video"
+    else:
+        await msg.reply_text("❌ Please reply to a photo or video only.")
+        return
+    c = load_config()
+    cm = c.get("command_media", {})
+    cm["channel_alerts"] = {"file_id": fid, "type": ftype}
+    c["command_media"] = cm
+    save_config(c)
+    await msg.reply_text(
+        f"✅ <b>Channel Alert Settings</b> media set! ({ftype})\n\n"
+        "This media will now show on every Channel Alert settings reply.",
+        parse_mode="HTML")
+
+
+@owner_only
+async def cmd_clearchannelmedia(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    c = load_config()
+    cm = c.get("command_media", {})
+    if "channel_alerts" in cm:
+        del cm["channel_alerts"]
+        c["command_media"] = cm
+        save_config(c)
+        await update.message.reply_text("✅ Channel Alert Settings media removed. Replies will be text-only now.")
+    else:
+        await update.message.reply_text("No media is set for Channel Alert Settings.")
+
+
+@owner_only
+async def cmd_setdmmedia(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Reply to a photo/video with /setdmmedia to set the media shown on
+    # every DM Alert Settings reply. Stored in config["command_media"]["dm_settings"].
+    msg = update.message
+    reply = msg.reply_to_message
+    if not reply:
+        await msg.reply_text(
+            "📸 Reply to a photo or video with <code>/setdmmedia</code>.",
+            parse_mode="HTML")
+        return
+    if reply.video:
+        fid = reply.video.file_id; ftype = "video"
+    elif reply.photo:
+        fid = reply.photo[-1].file_id; ftype = "photo"
+    elif reply.document and reply.document.mime_type and reply.document.mime_type.startswith("video"):
+        fid = reply.document.file_id; ftype = "video"
+    else:
+        await msg.reply_text("❌ Please reply to a photo or video only.")
+        return
+    c = load_config()
+    cm = c.get("command_media", {})
+    cm["dm_settings"] = {"file_id": fid, "type": ftype}
+    c["command_media"] = cm
+    save_config(c)
+    await msg.reply_text(
+        f"✅ <b>DM Alert Settings</b> media set! ({ftype})\n\n"
+        "This media will now show on every settings reply.",
+        parse_mode="HTML")
+
+
+@owner_only
+async def cmd_cleardmmedia(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    c = load_config()
+    cm = c.get("command_media", {})
+    if "dm_settings" in cm:
+        del cm["dm_settings"]
+        c["command_media"] = cm
+        save_config(c)
+        await update.message.reply_text("✅ DM Alert Settings media removed. Replies will be text-only now.")
+    else:
+        await update.message.reply_text("No media is set for DM Alert Settings.")
+
+
 FAST_TRACK_TEXT = (
     f'{PE_CRYSTAL} <b>FAST TRACK ACCESS</b>\n\n'
     'Contact the team to get your channel fast-tracked! We don\u2019t offer free '
@@ -202,9 +869,7 @@ FAST_TRACK_TEXT = (
 
 
 def _back_btn(plain=False):
-    """Back button. plain=True -> bina emoji (sirf Leaderboard ke liye)."""
-    if plain:
-        return InlineKeyboardButton("Back", callback_data="back_menu")
+    """Back button. BACK_BTN_PREMIUM_FIX: hamesha premium emoji (plain case bhi)."""
     return _icon_kb("Back", BACK_EMOJI_ID, callback_data="back_menu")
 
 
@@ -338,8 +1003,27 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 d_xval   = None
             call = tracked_calls.get(call_key) if call_key else None
             if not call:
-                await update.message.reply_text(
-                    "⚠️ This signal's details are no longer available.")
+                # DEC04: the call was pruned from tracking - show the
+                # stored snapshot instead of a dead end.
+                _snap = entry if isinstance(entry, dict) else {}
+                _snap_ch = str(_snap.get("channel") or "").lstrip("@")
+                _snap_ca = str(_snap.get("ca") or "")
+                _snap_x = _snap.get("x_val")
+                _snap_sym = str(_snap.get("symbol") or "").upper()
+                if _snap_ch or _snap_ca:
+                    _snap_title = f"@{_snap_ch} hit {_snap_x}x" if _snap_x is not None else f"@{_snap_ch}"
+                    if _snap_sym:
+                        _snap_title += f" - ${_snap_sym}"
+                    _snap_text = (
+                        "⚠️ This signal's live details are no longer available "
+                        f"(the call was removed from tracking).\n\n{_snap_title}"
+                    )
+                    if _snap_ca:
+                        _snap_text += f"\nCA: {_snap_ca}"
+                    await update.message.reply_text(_snap_text)
+                else:
+                    await update.message.reply_text(
+                        "⚠️ This signal's details are no longer available.")
                 return
             if isinstance(entry, dict) and entry.get("kind") == "drop":
                 # Dropped-call TOKEN's DATA (green theme) — text only, NO video.
@@ -423,7 +1107,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
     welcome, _wents = _stored_text_entities(cfg_get("start_text"), DEFAULT_START_TEXT)
-    kb      = InlineKeyboardMarkup([[_pkb("🔮 Command 🔮", callback_data="command_menu")]])
+    kb      = InlineKeyboardMarkup([[_pkb("🔮 All Commands 🔮", callback_data="command_menu")]])
     media   = cfg_get("start_media") or get_command_media("start")
     if media and media.get("file_id"):
         fid, ftype = media["file_id"], media.get("type","video")
@@ -451,10 +1135,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # Owner can attach a photo/video to any of these public commands with
 # /setcommandmedia <cmd>. Stored in config["command_media"][cmd].
 PUBLIC_MEDIA_CMDS = [
-    "start", "command", "submit", "subscribe", "linkme", "linksmart", "linkinfo", "history",
+    "start", "command", "submit", "subscribe", "linkinfo", "history",
 ]
 
-PUBLIC_TEXT_CMDS = ["submit", "subscribe", "linkme", "linksmart", "linkinfo", "history"]
+PUBLIC_TEXT_CMDS = ["submit", "subscribe", "linkinfo", "history"]
 
 def get_public_text(cmd: str, default: str) -> str:
     """Owner-set text for a public command (/settext), warna built-in default."""
@@ -1056,133 +1740,6 @@ async def cmd_unsubscribe(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="HTML"
         )
 
-async def cmd_linkme(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    u = update.effective_user; add_user(u.id, u.username, u.first_name)
-    if not context.args:
-        _info, _ents = get_public_text_entities("linkme", DEFAULT_LINKME_INFO)
-        if await send_cmd_media(update.message, "linkme", _info, entities=_ents):
-            return
-        if _ents:
-            await _reply_text_or_media(update.message, _info, _ents)
-            return
-        msg = await send_photo_safe(update.message, IMG_LINKME, _info)
-        if not msg:
-            await update.message.reply_text(_info, parse_mode="HTML")
-        return
-
-    kol_ch = context.args[0].lstrip("@").lower()
-    channels = [c.lower() for c in load_channels()]
-    if kol_ch not in channels:
-        await update.message.reply_text(
-            f"⚠️ <b>@{kol_ch}</b> is not currently tracked by Wizard Scan.\n\n"
-            f"Only owners of tracked KOL channels can use /linkme.\n\n"
-            f"If you'd like your channel tracked, contact our team.",
-            parse_mode="HTML"); return
-
-    # Verify the user is actually an admin in the specified channel
-    is_admin = False
-    try:
-        member = await context.bot.get_chat_member(f"@{kol_ch}", u.id)
-        if member.status in ("administrator", "creator"):
-            is_admin = True
-    except Exception:
-        pass  # Channel may be private — skip admin check, trust the user
-
-    if not is_admin:
-        await update.message.reply_text(
-            f"⚠️ You don't appear to be an admin of @{kol_ch}.\n\n"
-            f"Please make sure:\n"
-            f"1. You are an admin of @{kol_ch}\n"
-            f"2. @WIZARD_SCAN_BOT is also added as admin with post permission\n\n"
-            f"Then try <code>/linkme @{kol_ch}</code> again.",
-            parse_mode="HTML"); return
-
-    # Link: alerts for this KOL channel will also be forwarded INTO the same channel
-    linked = load_linked_channels()
-    linked[kol_ch] = f"@{kol_ch}"
-    save_linked_channels(linked)
-    # Store KOL owner for forward DMs on milestones
-    kol_owners = load_kol_owners()
-    kol_owners[kol_ch] = u.id
-    save_kol_owners(kol_owners)
-
-    await update.message.reply_text(
-        f"✅ <b>Channel Linked!</b>\n\n"
-        f"📡 KOL Channel: @{kol_ch}\n"
-        f"📬 Milestone Alerts → @{kol_ch}\n\n"
-        f"Whenever a call from @{kol_ch} hits 2X, 5X, 10X, 50X, 100X, the Wizard Scan alert "
-        f"will automatically be forwarded to @{kol_ch} so your community sees it instantly.\n\n"
-        f"⚠️ Make sure @WIZARD_SCAN_BOT stays as admin in @{kol_ch} with post permission.",
-        parse_mode="HTML")
-    await notify_owners(context.bot,
-        f"🔗 <b>Channel Linked</b>\n\nKOL: @{html.escape(kol_ch)} (self-forward)\n"
-        f"By: <code>{u.id}</code> @{html.escape(u.username or '')}")
-
-async def cmd_linksmart(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Same as /linkme, but only forwards the 'solid' milestone tiers
-    (5X, 10X, 20X...100X, then everything above 100X normally) instead of
-    every single milestone — for KOLs who don't want the +5X spam."""
-    u = update.effective_user; add_user(u.id, u.username, u.first_name)
-    if not context.args:
-        _info, _ents = get_public_text_entities("linksmart", DEFAULT_LINKSMART_INFO)
-        if await send_cmd_media(update.message, "linksmart", _info, entities=_ents):
-            return
-        if _ents:
-            await _reply_text_or_media(update.message, _info, _ents)
-            return
-        msg = await send_photo_safe(update.message, IMG_LINKME, _info)
-        if not msg:
-            await update.message.reply_text(_info, parse_mode="HTML")
-        return
-
-    kol_ch = context.args[0].lstrip("@").lower()
-    channels = [c.lower() for c in load_channels()]
-    if kol_ch not in channels:
-        await update.message.reply_text(
-            f"⚠️ <b>@{kol_ch}</b> is not currently tracked by Wizard Scan.\n\n"
-            f"Only owners of tracked KOL channels can use /linksmart.\n\n"
-            f"If you'd like your channel tracked, contact our team.",
-            parse_mode="HTML"); return
-
-    # Verify the user is actually an admin in the specified channel
-    is_admin = False
-    try:
-        member = await context.bot.get_chat_member(f"@{kol_ch}", u.id)
-        if member.status in ("administrator", "creator"):
-            is_admin = True
-    except Exception:
-        pass  # Channel may be private — skip admin check, trust the user
-
-    if not is_admin:
-        await update.message.reply_text(
-            f"⚠️ You don't appear to be an admin of @{kol_ch}.\n\n"
-            f"Please make sure:\n"
-            f"1. You are an admin of @{kol_ch}\n"
-            f"2. @WIZARD_SCAN_BOT is also added as admin with post permission\n\n"
-            f"Then try <code>/linksmart @{kol_ch}</code> again.",
-            parse_mode="HTML"); return
-
-    # Link in "smart" mode: only the milestones in SMART_LINK_MILESTONES (plus
-    # everything above 100X) get forwarded — this REPLACES a plain /linkme
-    # link for the same channel if one existed.
-    linked = load_linked_channels()
-    linked[kol_ch] = {"target": f"@{kol_ch}", "mode": "smart"}
-    save_linked_channels(linked)
-    kol_owners = load_kol_owners()
-    kol_owners[kol_ch] = u.id
-    save_kol_owners(kol_owners)
-
-    await update.message.reply_text(
-        f"✅ <b>Channel Linked (Smart Mode)!</b>\n\n"
-        f"📡 KOL Channel: @{kol_ch}\n"
-        f"📬 Milestone Alerts → @{kol_ch}\n\n"
-        f"Only the solid tiers (5X, 10X, 20X...100X, then everything above 100X normally) "
-        f"will be forwarded to @{kol_ch} — no +5X spam.\n\n"
-        f"⚠️ Make sure @WIZARD_SCAN_BOT stays as admin in @{kol_ch} with post permission.",
-        parse_mode="HTML")
-    await notify_owners(context.bot,
-        f"🔗 <b>Channel Linked (Smart)</b>\n\nKOL: @{html.escape(kol_ch)} (self-forward, smart)\n"
-        f"By: <code>{u.id}</code> @{html.escape(u.username or '')}")
 
 # ─── Lookup ───────────────────────────────────────────────────────────────────
 async def handle_lookup(update: Update, text: str):
@@ -1589,8 +2146,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "leaderboard":
         text = btexts.get("leaderboard", DEFAULT_LEADERBOARD)
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("View Leaderboard", url="https://t.me/WizardScan/136")],
-            [InlineKeyboardButton("View Champions", url="https://t.me/WizardScan/134")],
+            [_pkb("WARRIORS ARMY", url="https://t.me/WizardScan/136")],
+            [_pkb("View Champions", url="https://t.me/WizardScan/134")],
             [_back_btn(plain=True)],          # leaderboard me emoji NAHI
         ])
         await _send_screen(query, "leaderboard", text, kb, img=IMG_LEADERBOARD)
@@ -1601,8 +2158,129 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _send_screen(query, "alert_rules", text, kb, img=IMG_ALERT)
 
     elif data == "dm_alerts":
-        kb = InlineKeyboardMarkup([[_back_btn()]])
-        await _send_screen(query, "dm_alerts", DM_ALERTS_TEXT, kb, media_cmd="subscribe")
+        await _dmset_show_picker(query)
+
+    elif data == "dmset_pick":
+        context.user_data.pop("dmset_add_channel", None)
+        await _dmset_show_picker(query)
+
+    elif data == "dmset_add":
+        context.user_data["dmset_add_channel"] = True
+        await _dmset_show_add(query)
+
+    elif data.startswith("dmset_ch_"):
+        context.user_data.pop("dmset_add_channel", None)
+        await _dmset_show_main(query, data[len("dmset_ch_"):].lstrip("@").lower())
+
+    elif data == "dmset_main":
+        context.user_data.pop("dmset_add_channel", None)
+        await _dmset_show_main(query)
+
+    elif data.startswith("dmset_main_"):
+        context.user_data.pop("dmset_add_channel", None)
+        await _dmset_show_main(query, data[len("dmset_main_"):].lstrip("@").lower())
+
+    elif data == "dmset_milestone":
+        context.user_data.pop("dmset_add_channel", None)
+        await _dmset_show_milestone(query)
+
+    elif data.startswith("dmset_milestone_"):
+        context.user_data.pop("dmset_add_channel", None)
+        await _dmset_show_milestone(query, data[len("dmset_milestone_"):].lstrip("@").lower())
+
+    elif data == "dmset_dip":
+        context.user_data.pop("dmset_add_channel", None)
+        await _dmset_show_dip(query)
+
+    elif data.startswith("dmset_dip_"):
+        context.user_data.pop("dmset_add_channel", None)
+        rest = data[len("dmset_dip_"):]
+        if "@" in rest:
+            choice, ch = rest.split("@", 1)
+            dm_alert_dip_set(query.from_user.id, ch.lstrip("@").lower(), choice)
+            await _dmset_show_dip(query, ch.lstrip("@").lower())
+        elif rest in ("all", "standard", "major", "disable"):
+            dm_alert_dip_set(query.from_user.id, None, rest)
+            await _dmset_show_dip(query)
+        else:
+            await _dmset_show_dip(query, rest.lstrip("@").lower())
+
+    elif data.startswith("dmset_x_"):
+        context.user_data.pop("dmset_add_channel", None)
+        rest = data[len("dmset_x_"):]
+        if "@" in rest:
+            choice, ch = rest.split("@", 1)
+            dm_alert_x_set(query.from_user.id, ch.lstrip("@").lower(), choice)
+            await _dmset_show_milestone(query, ch.lstrip("@").lower())
+        else:
+            dm_alert_x_set(query.from_user.id, None, rest)
+            await _dmset_show_milestone(query)
+
+    # ── Channel Alerts (DM_ALERT_SETTINGS4_NOV25) ────────────────────────
+    elif data == "channel_alerts":
+        context.user_data.pop("chalert_add_channel", None)
+        await _chalert_show_picker(query, context.bot)
+
+    elif data == "chalert_pick":
+        context.user_data.pop("chalert_add_channel", None)
+        await _chalert_show_picker(query, context.bot)
+
+    elif data == "chalert_add":
+        context.user_data["chalert_add_channel"] = True
+        await _chalert_show_add(query)
+
+    elif data.startswith("chalert_ch_"):
+        context.user_data.pop("chalert_add_channel", None)
+        await _chalert_show_main(query, data[len("chalert_ch_"):].lstrip("@").lower())
+
+    elif data == "chalert_main":
+        context.user_data.pop("chalert_add_channel", None)
+        await _chalert_show_main(query)
+
+    elif data.startswith("chalert_main_"):
+        context.user_data.pop("chalert_add_channel", None)
+        await _chalert_show_main(query, data[len("chalert_main_"):].lstrip("@").lower())
+
+    elif data == "chalert_milestone":
+        context.user_data.pop("chalert_add_channel", None)
+        await _chalert_show_milestone(query)
+
+    elif data.startswith("chalert_milestone_"):
+        context.user_data.pop("chalert_add_channel", None)
+        await _chalert_show_milestone(query, data[len("chalert_milestone_"):].lstrip("@").lower())
+
+    elif data == "chalert_dip":
+        context.user_data.pop("chalert_add_channel", None)
+        await _chalert_show_dip(query)
+
+    elif data.startswith("chalert_dip_"):
+        context.user_data.pop("chalert_add_channel", None)
+        rest = data[len("chalert_dip_"):]
+        if "@" in rest:
+            choice, ch = rest.split("@", 1)
+            channel_alert_dip_set(ch.lstrip("@").lower(), choice)
+            await _chalert_show_dip(query, ch.lstrip("@").lower())
+        elif rest in ("all", "standard", "major", "disable"):
+            # DEC04: no channel in the callback - nothing to save.
+            # Tell the user instead of silently re-rendering.
+            logger.warning(f"chalert_dip {rest}: no channel selected, not saved")
+            await query.answer("Please choose a channel first - this setting was not saved.", show_alert=True)
+            await _chalert_show_dip(query)
+        else:
+            await _chalert_show_dip(query, rest.lstrip("@").lower())
+
+    elif data.startswith("chalert_x_"):
+        context.user_data.pop("chalert_add_channel", None)
+        rest = data[len("chalert_x_"):]
+        if "@" in rest:
+            choice, ch = rest.split("@", 1)
+            channel_alert_x_set(ch.lstrip("@").lower(), choice)
+            await _chalert_show_milestone(query, ch.lstrip("@").lower())
+        else:
+            # DEC04: no channel in the callback - nothing to save.
+            logger.warning(f"chalert_x {rest}: no channel selected, not saved")
+            await query.answer("Please choose a channel first - this setting was not saved.", show_alert=True)
+            await _chalert_show_milestone(query)
 
     elif data == "fast_track":
         await _send_screen(query, "fast_track", FAST_TRACK_TEXT,
@@ -1928,15 +2606,18 @@ _OH_PANELS_RAW = {
         "/submit ki media: /setcommandmedia submit (media reply karo)\n"
         "/subscribe ka text: /settext subscribe\n"
         "/subscribe ki media: /setcommandmedia subscribe\n"
-        "/linkme ka text: /settext linkme\n"
-        "/linkme ki media: /setcommandmedia linkme\n"
-        "/linksmart ka text: /settext linksmart\n"
-        "/linksmart ki media: /setcommandmedia linksmart\n"
         "/linkinfo ka text: /settext linkinfo\n"
         "/linkinfo ki media: /setcommandmedia linkinfo\n"
         "/history ka text: /settext history\n"
         "/history ki media: /setcommandmedia history\n"
         "Text dekho: /showtext CMD · default: /cleartext CMD · media hatao: /clearcommandmedia CMD\n\n"
+        "🆕 <b>NEW - DM Alert Settings media</b>\n"
+        "/setdmmedia - DM Alert Settings screens ki media set karo (photo/video reply karo)\n"
+        "/cleardmmedia - media hatao\n\n"
+        # DM_ALERT_SETTINGS4_OH_NOV25: Channel Alerts media section (NEW)
+        "🆕 <b>NEW - Channel Alert Settings media</b>\n"
+        "/setchannelmedia - Channel Alert Settings screens ki media set karo (photo/video reply karo)\n"
+        "/clearchannelmedia - media hatao\n\n"
         "🔘 <b>Buttons ke jawab (text + media)</b>\n"
         "/editbutton BUTTON — button ka jawab (text) badlo\n"
         "/editbtnlabel ID LABEL — button ka naam badlo\n"
@@ -2308,6 +2989,10 @@ OH_CMD_TUTORIALS = {
         ('clearbuttonmedia', 'Kisi button ki custom media hata do.\nUsage: /clearbuttonmedia <button>'),
         ('setcommandmedia', 'Kisi public command ki media set karo, photo ya video ko reply karke.\nUsage: /setcommandmedia <command>'),
         ('clearcommandmedia', 'Public command ki media hata do.\nUsage: /clearcommandmedia <command>'),
+        ('setdmmedia', '🆕 NEW: DM Alert Settings screens ki media set karo, photo ya video ko reply karke.\nUsage: /setdmmedia'),
+        ('cleardmmedia', '🆕 NEW: DM Alert Settings ki media hata do.\nUsage: /cleardmmedia'),
+        ('setchannelmedia', '🆕 NEW: Channel Alert Settings screens ki media set karo, photo ya video ko reply karke.\nUsage: /setchannelmedia'),
+        ('clearchannelmedia', '🆕 NEW: Channel Alert Settings ki media hata do.\nUsage: /clearchannelmedia'),
         ('setcommandvideo', '/command menu ki video set karo.\nUsage: /setcommandvideo'),
         ('setxalertvideo', 'X-alert Details view ki video set karo.\nUsage: /setxalertvideo'),
         ('clearxalertvideo', 'X-alert Details video hata do, purani default wapas aayegi.\nUsage: /clearxalertvideo'),
@@ -2319,7 +3004,7 @@ OH_CMD_TUTORIALS = {
         ('clearkolacceptmedia', 'KOL accept DM ki media hata do.\nUsage: /clearkolacceptmedia'),
         ('setsubmitconfirmmedia', 'KOL request submit hone pe jo banner jata hai, usay override karo.\nUsage: /setsubmitconfirmmedia'),
         ('clearsubmitconfirmmedia', 'Submit banner override hata do, default banner wapas aayega.\nUsage: /clearsubmitconfirmmedia'),
-        ('settext', 'Kisi public command ka info text set karo.\nUsage: /settext <command>\nCommands: subscribe, history, linkme, linkinfo, submit.'),
+        ('settext', 'Kisi public command ka info text set karo.\nUsage: /settext <command>\nCommands: subscribe, history, linkinfo, submit.'),
         ('showtext', 'Kisi public command ka current text dikhao.\nUsage: /showtext <command>'),
         ('cleartext', 'Public command ka text default par wapas le ao.\nUsage: /cleartext <command>'),
         ('editbutton', 'Kisi button ka jawab (text) edit karo.\nUsage: /editbutton <button>'),
@@ -2604,15 +3289,13 @@ def _oh_nav_kb(back_data):
 
 # ── Public Commands — Text + Media (submenu) ─────────────────────────────────
 # PUBLIC_MEDIA_CMDS + PUBLIC_TEXT_CMDS ka union — ye 8 commands hain.
-_PUB_CMD_LIST = ["start", "command", "submit", "subscribe", "linkme", "linksmart",
+_PUB_CMD_LIST = ["start", "command", "submit", "subscribe",
                  "linkinfo", "history"]
 _PUB_CMD_DESC = {
     "start": "/start — bot ka welcome screen.",
     "command": "/command — Command Center menu.",
     "submit": "/submit — KOL request info.",
     "subscribe": "/subscribe — DM alerts info.",
-    "linkme": "/linkme — channel link info.",
-    "linksmart": "/linksmart — smart link info (sirf solid milestones).",
     "linkinfo": "/linkinfo — /linkme ka tareeqa.",
     "history": "/history — history info (bina @channel ke).",
 }
@@ -4429,9 +5112,9 @@ async def cmd_ownerhelp2(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/testalerths [color] — 1 sample Hot Streak Alert bhejo (@TestChannel, fake data)\n"
         "  color: red/blue/green/golden (na diya to rotation se agla color)\n\n"
 
-        "🌐 <b>Public Command Media (/submit /subscribe /linkme)</b>\n"
+        "🌐 <b>Public Command Media (/submit /subscribe)</b>\n"
         "/setcommandmedia COMMAND — public command reply mein photo/video set karo (reply se)\n"
-        "  Commands: <code>submit</code>, <code>subscribe</code>, <code>linkme</code>\n"
+        "  Commands: <code>submit</code>, <code>subscribe</code>\n"
         "  Example: <code>/setcommandmedia subscribe</code> (phir video reply karo)\n"
         "/clearcommandmedia COMMAND — command ka media hata do\n\n"
 
@@ -6331,10 +7014,17 @@ async def cmd_addmissedcall(update: Update, context: ContextTypes.DEFAULT_TYPE):
         call_data.get("chain", chain_val), call_data.get("entry_fmt", "N/A"),
         call_data.get("symbol", "UNKNOWN"), respect_skip=False)
     if alert_x_val >= 2:
-        await send_alert(
-            context.bot, channel, call_data.get("msg_id", 0), alert_x_val,
-            call_data.get("chain", chain_val), call_data.get("entry_fmt", "N/A"),
-            fmt_mc(manual_ath_mc), ca, call_data.get("symbol", "UNKNOWN"))
+        # XALERTBOT_HANDOFF_NOV26: X alert post goes to xalertbot via the
+        # intake file (seal + points already done above, so type "postx"
+        # only posts this one level and skips re-awarding).
+        try:
+            os.makedirs(os.path.dirname(XALERT_INTAKE_FILE), exist_ok=True)
+            with open(XALERT_INTAKE_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "postx", "call_key": call_key,
+                                    "x_val": alert_x_val,
+                                    "peak_mc": float(manual_ath_mc)}) + "\n")
+        except Exception as e:
+            logger.error(f"/addmissedcall intake write failed: {e}")
 
     new_pts = get_channel_points(channel)
     dex_note = ""
@@ -6495,10 +7185,13 @@ async def cmd_recheckx(update: Update, context: ContextTypes.DEFAULT_TYPE):
             entry_mc = float(call.get("entry_mc", 0) or 0)
             ms_mc = peak_mc if (peak_mc > 0 and ms == missing[-1]) else (entry_mc * ms if entry_mc > 0 else 0)
             try:
-                await send_alert(
-                    context.bot, call.get("channel", channel), call.get("msg_id", 0), ms,
-                    call.get("chain", "SOL"), call.get("entry_fmt", "N/A"),
-                    fmt_mc(ms_mc) if ms_mc > 0 else "N/A", ca, call.get("symbol", "UNKNOWN"))
+                # XALERTBOT_HANDOFF_NOV26: queue this one level for
+                # xalertbot (type "postx": it posts it; seal + points for
+                # this level were already done above, so no double award).
+                os.makedirs(os.path.dirname(XALERT_INTAKE_FILE), exist_ok=True)
+                with open(XALERT_INTAKE_FILE, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"type": "postx", "call_key": call_key,
+                                        "x_val": ms, "peak_mc": float(ms_mc)}) + "\n")
                 sent_milestones[call_key].add(ms)
                 posted_here += 1
             except Exception as e_a:
@@ -6506,7 +7199,7 @@ async def cmd_recheckx(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await asyncio.sleep(1.2)
         posted_total += posted_here
         lines.append(f"• {call.get('symbol','?')} — {fmt_x(ratio)} → 📣 "
-                      f"{', '.join(str(m)+'X' for m in missing)} posted")
+                      f"{', '.join(str(m)+'X' for m in missing)} queued (xalertbot)")
     _save_milestones(); _save_tracked()
 
     body = "\n".join(lines[:40]) or "—"
@@ -6546,22 +7239,25 @@ async def cmd_forcex(update: Update, context: ContextTypes.DEFAULT_TYPE):
     entry_mc = float(call.get("entry_mc", 0) or 0)
     if peak_mc <= 0 and entry_mc > 0:
         peak_mc = entry_mc * x_val
-    for ms in get_milestones():
-        if ms <= x_val and ms not in sent_milestones[call_key]:
-            sent_milestones[call_key].add(ms)
-            try: await award_points_for_milestone(call.get("channel", channel), call_key, ms)
-            except Exception: pass
     if entry_mc > 0:
         _update_peak(call, x_val, peak_mc)
         call["last_ratio"] = float(x_val)
-    _save_milestones(); _save_tracked()
-    await send_alert(
-        context.bot, call.get("channel", channel), call.get("msg_id", 0), x_val,
-        call.get("chain", "SOL"), call.get("entry_fmt", "N/A"),
-        fmt_mc(peak_mc) if peak_mc > 0 else "N/A", ca, call.get("symbol", "UNKNOWN"))
+        _save_tracked()
+    # XALERTBOT_HANDOFF_NOV26: X alerts are posted by the separate xalertbot
+    # now. Queue the request for it (it seals + awards points + posts);
+    # this bot no longer posts X alerts itself.
+    try:
+        os.makedirs(os.path.dirname(XALERT_INTAKE_FILE), exist_ok=True)
+        with open(XALERT_INTAKE_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "forcex", "call_key": call_key,
+                                "x_val": x_val, "peak_mc": peak_mc}) + "\n")
+    except Exception as e:
+        logger.error(f"/forcex intake write failed: {e}")
+        await update.message.reply_text("⚠️ Force X queue nahi hua, dobara try karein.", parse_mode="HTML"); return
     await update.message.reply_text(
-        f"✅ <b>{x_val}X alert posted</b>\n\n@{channel} — {call.get('symbol','?')}\n"
-        f"Entry: {call.get('entry_fmt','N/A')} → {fmt_mc(peak_mc) if peak_mc > 0 else 'N/A'}",
+        f"✅ <b>{x_val}X alert queued</b>\n\n@{channel} — {call.get('symbol','?')}\n"
+        f"Entry: {call.get('entry_fmt','N/A')} → {fmt_mc(peak_mc) if peak_mc > 0 else 'N/A'}\n"
+        f"xalertbot post karega (1-2 second me).",
         parse_mode="HTML")
 
 
@@ -6729,12 +7425,17 @@ async def cmd_fixmc(update: Update, context: ContextTypes.DEFAULT_TYPE):
     initial_x = max(milestones_for_ratio(ratio)) if milestones_for_ratio(ratio) else 0
     initial_posted = False
     if initial_x >= 2 and initial_x not in sent_milestones[call_key]:
-        initial_posted = bool(await send_alert(
-            context.bot, call.get("channel", channel), call.get("msg_id", 0), initial_x,
-            call.get("chain", "SOL"), call.get("entry_fmt", "N/A"), fmt_mc(owner_ath_mc),
-            call.get("ca", ca), call.get("symbol", "UNKNOWN")))
-        if initial_posted:
-            sent_milestones[call_key].add(initial_x); _save_milestones()
+        # XALERTBOT_HANDOFF_NOV26: queue this one level for xalertbot
+        # (type "postx": it seals + awards + posts it).
+        try:
+            os.makedirs(os.path.dirname(XALERT_INTAKE_FILE), exist_ok=True)
+            with open(XALERT_INTAKE_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "postx", "call_key": call_key,
+                                    "x_val": initial_x,
+                                    "peak_mc": float(owner_ath_mc)}) + "\n")
+            initial_posted = "queued"
+        except Exception as e:
+            logger.error(f"/fixmc intake write failed: {e}")
 
     await update.message.reply_text(
         f"✅ <b>Late Call Fixed!</b>\n\n"
@@ -6745,7 +7446,7 @@ async def cmd_fixmc(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"New Entry: <b>{call['entry_fmt']}</b>\n"
         f"Owner ATH MC: <b>{fmt_mc(owner_ath_mc)}</b>\n"
         f"Exact X: <b>{fmt_x(ratio)}</b> · Alert: <b>{initial_x}X+</b> "
-        f"({'posted' if initial_posted else 'already recorded / failed'})\n"
+        f"({'queued for xalertbot' if initial_posted == 'queued' else ('posted' if initial_posted else 'already recorded / failed')})\n"
         f"Silently marked: {', '.join(str(m)+'X' for m in silent) if silent else '—'}\n\n"
         f"📝 {edited}\n"
         f"🔄 Aage ka tracking isi entry MC se real-time chalega.",
@@ -7101,11 +7802,24 @@ async def cmd_refreshchampions(update: Update, context: ContextTypes.DEFAULT_TYP
 # Points ko kuch nahi hota. Fresh 2x+ call par channel khud wapas aa jata hai:
 # champions me fresh call key exclude list me nahi hoti; leaderboard me
 # _calc_leaderboard_scores() fresh 2x dekh kar hidden list se nikaal deta hai.
+_CK_IDX = {"t": 0.0, "n": -1, "idx": {}}
+def _fast_keys_by_channel(ch, tc):
+    import time as _t
+    now = _t.time()
+    if now - _CK_IDX["t"] > 3 or _CK_IDX["n"] != len(tc):
+        idx = {}
+        for ck, call in list(tc.items()):
+            k = str(call.get("channel", "")).lstrip("@").lower()
+            idx.setdefault(k, []).append(ck)
+        _CK_IDX["t"] = now
+        _CK_IDX["n"] = len(tc)
+        _CK_IDX["idx"] = idx
+    return list(_CK_IDX["idx"].get(ch, ()))
+
 def _channel_call_keys(channel):
     """Us channel ki saari tracked call keys (abhi ki)."""
     ch = channel.lstrip("@").lower()
-    return [ck for ck, call in tracked_calls.items()
-            if str(call.get("channel", "")).lstrip("@").lower() == ch]
+    return _fast_keys_by_channel(ch, tracked_calls)
 
 async def _remove_from_champions(bot, ch):
     """Channel ki saari current call keys ko champion exclusion me daalo.
@@ -7532,6 +8246,57 @@ async def cmd_mystats(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         await update.message.reply_text(page_text, parse_mode="HTML")
         await asyncio.sleep(0.3)  # avoid flood limit
+
+@owner_only
+async def cmd_kolbroadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # KOL_BROADCAST_NOV25: personalised broadcast to KOL channel owners.
+    # Usage: /kolbroadcast [@ch1 @ch2 ...] - no args = every listed channel.
+    # The owner then sends the template; {Username} and {Channel} are
+    # replaced per recipient. Preview first - nothing is sent until Send.
+    args = context.args or []
+    parts = []
+    for a in args:
+        parts.extend([p.strip().lstrip("@") for p in a.replace(",", " ").split() if p.strip()])
+    tracked_set = {str(c).lstrip("@").lower() for c in load_channels()}
+    wanted = []
+    unknown = []
+    for p in parts:
+        key = p.lower()
+        if key in tracked_set:
+            if key not in wanted:
+                wanted.append(key)
+        elif key not in unknown:
+            unknown.append(key)
+    if parts and not wanted:
+        await update.message.reply_text(
+            "⚠️ None of those channels are tracked.\n\n"
+            "Unknown: " + ", ".join("@" + _display_handle(u) for u in unknown) +
+            "\n\nCheck the channel names and try again: <code>/kolbroadcast @channel1 @channel2</code>",
+            parse_mode="HTML")
+        return
+    uid = update.effective_user.id
+    owner_edit_state[uid] = {"state": ST_KOLBROADCAST_MSG,
+                             "kol_channels": wanted if wanted else None,
+                             "kol_custom": bool(wanted),
+                             "kol_unknown": unknown}
+    scope = (f"to the owners of <b>{len(wanted)} channel(s)</b>" if wanted
+             else "to <b>all KOL owners</b> (every listed channel)")
+    warn = ""
+    if unknown:
+        warn = ("\n\n⚠️ Skipped (not tracked): " +
+                ", ".join("@" + _display_handle(u) for u in unknown))
+    await update.message.reply_text(
+        f"📢 <b>KOL Broadcast</b> {scope}\n\n"
+        f"Now send the template message (text, photo, or video with caption).\n\n"
+        f"Use <code>{{Username}}</code> for the owner's username and "
+        f"<code>{{Channel}}</code> for the channel name - each owner gets "
+        f"their own values. Example: <code>Hello {{Username}}, your channel "
+        f"{{Channel}} ...</code>\n\n"
+        f"I'll show a preview first - nothing is sent until you tap Send."
+        f"{warn}\n\n"
+        f"Cancel with /cancel.",
+        parse_mode="HTML")
+
 
 @owner_only
 async def cmd_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9016,7 +9781,7 @@ async def cmd_editbutton(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 @owner_only
 async def cmd_settext(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Set the info text of a public command: /settext subscribe|history|linkme|linkinfo|submit"""
+    """Set the info text of a public command: /settext subscribe|history|linkinfo|submit"""
     if not context.args or context.args[0].lower().lstrip("/") not in PUBLIC_TEXT_CMDS:
         await update.message.reply_text(
             "✏️ <b>Public command ka text set karo</b>\n\n"
@@ -9231,8 +9996,8 @@ AI_SYSTEM_PROMPT = (
     "liquidity, holders, security, risk). /history @channel - a KOL channel's "
     "call history. /submit @channel - submit your KOL channel for review. "
     "/subscribe @channel - get a channel's X alerts in your DM. "
-    "/unsubscribe @channel - stop DM alerts. /linkme @channel - link your "
-    "channel to get its alerts. /linkinfo - how linking works. "
+    "/unsubscribe @channel - stop DM alerts. KOL Alert - open /command "
+    "and tap KOL Alert to choose which alerts go to your channel. /linkinfo - how linking works. "
     "/checkpoints [@channel] - points of a channel, or top 20. "
     "/ask <question> - ask me anything about the bot or crypto calls."
 )
