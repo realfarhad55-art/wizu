@@ -65,9 +65,10 @@ RANK_THEMES = {1: "yellow", 2: "green", 3: "blue", 4: "orange", 5: "purple"}
 
 
 def _cap_name(name):
-    """First letter capital, rest untouched (Flokiarmywhale stays as-is)."""
+    """First letter capital, rest lower (RANKUP_NAMECAP_NOV17: Channel,
+    not CHANNEL)."""
     name = (name or "Channel").lstrip("@")
-    return name[:1].upper() + name[1:] if name else "Channel"
+    return name[:1].upper() + name[1:].lower() if name else "Channel"
 
 
 def _call_peak_x(call):
