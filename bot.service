@@ -1,0 +1,13 @@
+[Unit]
+Description=Zard bot
+After=network.target
+[Service]
+WorkingDirectory=/opt/bot
+EnvironmentFile=/opt/bot/.env
+ExecStart=/opt/bot/venv/bin/python bot.py
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+
+
