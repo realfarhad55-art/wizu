@@ -338,8 +338,14 @@ CHAMPION_VIDEO_LEVELS = (2, 5, 10, 20, 30, 40, 50, 60, 80, 90, 100, 150, 200, 25
 MAX_MILESTONE = 1_000
 
 SUPPORTED_CHAINS = {"ethereum": "ETH", "bsc": "BNB", "base": "BASE", "solana": "SOL",
+                    "hyperliquid": "HYPERLIQUID",
+                    "monad": "MONAD",
+                    "elysium": "ELYSIUM",
                     "robinhood": "RH", "ton": "TON", "arc": "ARC"}   # Robinhood L2 (EVM, OP-Stack); ARC = Circle's new L1 (EVM, launched 2026-09-16)
 CHAIN_TO_DEXPATH = {"SOL": "solana", "ETH": "ethereum", "BNB": "bsc", "BASE": "base",
+                    "HYPERLIQUID": "hyperliquid",
+                    "MONAD": "monad",
+                    "ELYSIUM": "elysium",
                     "RH": "robinhood", "TON": "ton", "ARC": "arc"}
 
 HEADERS = {
@@ -431,6 +437,9 @@ HISTORY_CHAIN_EMOJIS = {
     "BNB":  6044153037226778009,
     "BSC":  6044153037226778009,
     "ARC":  5861585530935843716,
+    "HYPERLIQUID": 5796309870646926889,
+    "MONAD": 5796364322242307290,
+    "ELYSIUM": 5794016959406285194,
 }
 # Detailed lookup view (typing @channelname directly) — stat-line icons
 LOOKUP_BEST_CALL_EMOJI = 5846193940105012285
@@ -484,6 +493,9 @@ TRENDING_PREMIUM_EMOJIS = {
     18: 5820910872087765095,
     19: 5823393766911778754,
     20: 5823595432806194944,
+    "HYPERLIQUID": 5794211396870741689,
+    "MONAD": 5794211396870741689,
+    "ELYSIUM": 5796689300942758863,
 }
 
 # ─── Alert premium emoji packs (rotate every 10 posts) ────────────────────────
@@ -538,6 +550,9 @@ EMOJI_PACKS = [
             "RH":   5818717423699763201,
             "TON":  5816609367851542120,
             "ARC":  5861777584693453399,
+            "HYPERLIQUID": 5794141595062248002,
+            "MONAD": 5794026919435444232,
+            "ELYSIUM": 5796375416142832264,
         },
     },
     {   # BLUE pack — 11X aur us se upar wali X alerts ke liye.
@@ -562,6 +577,9 @@ EMOJI_PACKS = [
             "RH":   5866254272055747007,
             "TON":  5866181502424850828,
             "ARC":  5866195366579281407,
+            "HYPERLIQUID": 5796387682569430149,
+            "MONAD": 5796146000464716667,
+            "ELYSIUM": 5796195555797377118,
         },
     },
 ]
@@ -591,6 +609,9 @@ X76_PACK = {
         "TON":  5922492423505715776,
         "ARC":  5926935975195320004,
     },
+    "HYPERLIQUID": 5793924836652753534,
+    "MONAD": 5794374184721195819,
+    "ELYSIUM": 5796291578381214635,
 }
 
 # ── X-based pack rules ────────────────────────────────────────────────────
@@ -660,6 +681,9 @@ DROPPED_CHAIN_EMOJIS = {
     "RH":   5821306460050562617,
     "TON":  5821137045065572054,  # TON drop call emoji
     "ARC":  5861917123885932251,
+    "HYPERLIQUID": 5794211396870741689,
+    "MONAD": 5794211396870741689,
+    "ELYSIUM": 5796689300942758863,
 }
 
 # Specific emoji IDs for KOL / MAE / BOT links in dropped-call posts
@@ -721,6 +745,9 @@ DROPPED_CHAIN_EMOJIS_GREEN_PURPLE = {
     "RH":   5929408952939846789,
     "TON":  5821137045065572054,  # fallback: green pack TON (theme me nahi mila)
     "ARC":  5926935975195320004,
+    "HYPERLIQUID": 5793924836652753534,
+    "MONAD": 5794374184721195819,
+    "ELYSIUM": 5796291578381214635,
 }
 
 DROPPED_CHAIN_EMOJIS_ORANGE = {
@@ -732,6 +759,9 @@ DROPPED_CHAIN_EMOJIS_ORANGE = {
     "RH":   5908937223251698020,
     "TON":  5909176702038188137,
     "ARC":  5909125703596516470,
+    "HYPERLIQUID": 5793969895154656314,
+    "MONAD": 5796183555658752108,
+    "ELYSIUM": 5796633178605102827,
 }
 
 # Forced packs per theme (link-row 🔮 → pack emoji). 'caller'/'chart' keys
@@ -790,6 +820,9 @@ DROPPED_CHAIN_EMOJIS_RED = {
     "RH":   5816414432170876425,
     "TON":  5816544874622624801,
     "ARC":  5861777584693453399,
+    "HYPERLIQUID": 5794141595062248002,
+    "MONAD": 5794026919435444232,
+    "ELYSIUM": 5796375416142832264,
 }
 
 DROPPED_CHAIN_EMOJIS_GOLDEN = {
@@ -801,6 +834,9 @@ DROPPED_CHAIN_EMOJIS_GOLDEN = {
     "RH":   5875177539059590032,
     "TON":  5875196054663602729,
     "ARC":  5875458004718984647,
+    "HYPERLIQUID": 5796515109954134188,
+    "MONAD": 5796146756378960026,
+    "ELYSIUM": 5796443710417805414,
 }
 
 DROPPED_CHAIN_EMOJIS_BLUE = {
@@ -812,6 +848,9 @@ DROPPED_CHAIN_EMOJIS_BLUE = {
     "RH":   5866254272055747007,
     "TON":  5866181502424850828,
     "ARC":  5866195366579281407,
+    "HYPERLIQUID": 5796387682569430149,
+    "MONAD": 5796146000464716667,
+    "ELYSIUM": 5796195555797377118,
 }
 
 _DROPPED_CALL_PACK_RED = {
@@ -856,6 +895,9 @@ ST_MEDIABROADCAST_MSG  = "mediabroadcast_msg"
 # BROADCAST_PREVIEW_PIN_REPLY_NOV12 - no auto-pin, preview before send, reply-to-previous broadcast
 ST_BROADCAST_PREVIEW   = "broadcast_preview"    # broadcast preview - owner confirms draft before it goes to users
 ST_REPLY_BROADCAST_MSG = "reply_broadcast_msg"  # /replybroadcast - next message is the update, sent as a reply to the old broadcast
+# KOL_BROADCAST_NOV25 - KOL owner broadcast: personalised template per channel owner
+ST_KOLBROADCAST_MSG     = "kolbroadcast_msg"      # /kolbroadcast - next message is the template
+ST_KOLBROADCAST_PREVIEW = "kolbroadcast_preview"  # KOL broadcast preview - owner confirms before send
 ST_SETPROMOLINK        = "set_promo_link"
 ST_SETPROMO_EMOJI      = "set_promo_emoji"
 ST_DROPSKIP_CH         = "dropskip_channel"   # /dropskip — owner types the KOL channel
@@ -879,10 +921,49 @@ ST_AI_MEDIA        = "ai_media"      # /setaimedia — owner sends photo/video f
 ST_AI_TEXT         = "ai_text"       # /setaitext — owner sends new AI intro text
 
 # ─── Persistence ──────────────────────────────────────────────────────────────
-def load_json(path, default):
+import os as _lj_os, pickle as _lj_pk, time as _lj_tm
+_LJ_CACHE = {}
+_LJ_STAT = {"t": _lj_tm.time(), "d": {}}
+def _lj_report():
+    # CPU_NOV24: every 120s log which files are loaded how often (hits/misses)
     try:
-        with open(path) as f: return json.load(f)
-    except Exception: return default
+        now = _lj_tm.time()
+        if now - _LJ_STAT["t"] < 120:
+            return
+        top = sorted(_LJ_STAT["d"].items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:6]
+        logger.info("load_json stats(120s): " + " | ".join(
+            "%s hit=%d miss=%d" % (_lj_os.path.basename(k), v[0], v[1]) for k, v in top))
+        _LJ_STAT["t"] = now
+        _LJ_STAT["d"] = {}
+    except Exception:
+        pass
+def load_json(path, default):
+    # CPU_NOV24: stat-validated pickle snapshot cache, fresh copy on every call
+    try:
+        pk = str(path)
+        st = _lj_os.stat(path)
+        key = (st.st_mtime_ns, st.st_size, st.st_ino)
+        c = _LJ_STAT["d"].setdefault(pk, [0, 0])
+        ent = _LJ_CACHE.get(pk)
+        if ent is not None and ent[0] == key:
+            c[0] += 1
+            _lj_report()
+            return _lj_pk.loads(ent[1])
+        c[1] += 1
+        with open(path) as f:
+            st2 = _lj_os.fstat(f.fileno())
+            data = json.load(f)
+        try:
+            if len(_LJ_CACHE) > 64:
+                _LJ_CACHE.clear()
+            _LJ_CACHE[pk] = ((st2.st_mtime_ns, st2.st_size, st2.st_ino),
+                             _lj_pk.dumps(data, _lj_pk.HIGHEST_PROTOCOL))
+        except Exception:
+            _LJ_CACHE.pop(pk, None)
+        _lj_report()
+        return data
+    except Exception:
+        return default
 
 def save_json(path, data):
     # ATOMIC WRITE (permanent fix): pehle temp file me likho, fsync karo,
@@ -893,7 +974,7 @@ def save_json(path, data):
     _fd, _tmp = _tf.mkstemp(dir=_d, prefix=".tmp-", suffix=".json")
     try:
         with _os.fdopen(_fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))  # CPU_NOV24: compact
             f.flush()
             _os.fsync(f.fileno())
         _os.replace(_tmp, path)
@@ -2561,9 +2642,9 @@ DEFAULT_FAST_TRACK = (
 )
 
 DEFAULT_LEADERBOARD = (
-    "<b>🔮 LEADERBOARD KOLS</b>\n\n"
-    "The Leaderboard ranks KOL channels by their highest confirmed call multiplier — tracked live by Wizard Scan. "
-    "It's easy to make it onto the KOL leaderboard since it doesn't use a points-based system.\n\n"
+    "<b>🔮 WARRIORS ARMY</b>\n\n"
+    ""
+    ""
     "📌 View live rankings → <a href=\"https://t.me/WizardScan/136\">Post 136</a>\n\n\n"
     "<b>🔮 CHAMPION KOLS</b>\n\n"
     "Reaching the Champion KOLs leaderboard is more challenging. To qualify, you must first earn 100 points. "
@@ -2685,11 +2766,14 @@ def build_command_keyboard():
     rows = [
         [_pkb(lbl("kol_request",  "🔮 Request your KOL 🔮"),  callback_data="kol_request")],
         [_pkb(lbl("promo_hub",    "🔮 Promotion HUB 🔮"),     callback_data="promo_hub")],
+        [_pkb(lbl("fast_track",   "🔮 Fast Track Now 🔮"),        callback_data="fast_track")],
         [_pkb(lbl("leaderboard",  "🔮 Leaderboard 🔮"),       callback_data="leaderboard")],
         [_pkb(lbl("dm_alerts",    "🔮 DM Alerts 🔮"),         callback_data="dm_alerts")],  # BTN_SWAP_NOV18: DM Alerts Fast Track se upar
-        [_pkb(lbl("fast_track",   "🔮 Fast Track 🔮"),        callback_data="fast_track")],
-        [_pkb(lbl("scan_ca",      "Scan CA"),               callback_data="scan_ca")],
-        [_pkb(lbl("ask_ai",       "Ask AI"),                callback_data="ask_ai")],
+        # DM_ALERT_SETTINGS4_NOV25: Channel Alerts button - same settings
+        # as DM Alert, but the choices govern channel forwards.
+        [_pkb(lbl("channel_alerts", "🔮 KOL Alert 🔮"), callback_data="channel_alerts")],  # KOL_BROADCAST_NOV25: renamed from "Channel Alerts" by owner order
+        [_pkb(lbl("scan_ca",      "🔮 Scan CA 🔮"),               callback_data="scan_ca")],
+        [_pkb(lbl("ask_ai",       "🔮 Ask AI 🔮"),                callback_data="ask_ai")],
         [_pkb(lbl("chat_us",      "🔮  Chat With Us  🔮"),    callback_data="chat_us")],
     ]
     # Owner-made custom buttons (config "custom_menu_buttons") — /command menu
@@ -2858,6 +2942,15 @@ async def init_userbot():
                     pass
             userbot_client = None
     # ── 2nd userbot account (@Wizard_Scan) — load sharing ──
+    # USERBOT2_OFF_NOV25: skip userbot 2 entirely when disabled, so the
+    # dropbot owns the @Wizard_Scan session alone (one session, one
+    # connection). init_userbot() ends right after this block, so returning
+    # here only skips the 2nd account; the primary @yowziuh init above is
+    # untouched. This also covers the watchdog and _kick_userbot_reconnect
+    # paths, which both re-enter through init_userbot().
+    if os.environ.get("DISABLE_USERBOT2", "").strip() == "1":
+        logger.info("Userbot2 OFF (DISABLE_USERBOT2=1) - @Wizard_Scan left to dropbot.")
+        return
     if userbot_client2 and userbot_client2.is_connected():
         return
     session2 = load_userbot_session2() or os.environ.get("SESSION_STRING_2", "").strip()
@@ -5083,9 +5176,14 @@ def _calc_trending_kols():
     return scores[:10]
 
 # ─── Channel scraping ─────────────────────────────────────────────────────────
+# --- shared keep-alive session for t.me/s scraping (connection reuse) ---
+from requests.adapters import HTTPAdapter as _TmeAdapter
+_tme_session = requests.Session()
+_tme_session.mount("https://", _TmeAdapter(pool_connections=8, pool_maxsize=32))
+
 def _fetch_posts_sync(channel):
     try:
-        resp = requests.get(f"https://t.me/s/{channel}", headers=HEADERS, timeout=15)
+        resp = _tme_session.get(f"https://t.me/s/{channel}", headers=HEADERS, timeout=15)
         if resp.status_code != 200: return []
         soup  = BeautifulSoup(resp.text, "html.parser")
         posts = []
@@ -5198,7 +5296,11 @@ async def _fetch_posts_via_userbot(channel: str, limit: int = 50, min_id: int = 
                 except Exception:
                     pass
             posts.append({"id": msg_id, "text": raw_text,
-                          "date": msg.date.isoformat() if getattr(msg, "date", None) else None})
+                          "date": msg.date.isoformat() if getattr(msg, "date", None) else None,
+                          # RANK_FWD_FIX_NOV25: Telethon sets msg.forward on
+                          # forwarded posts; the polling path must carry it
+                          # so _process_new_call can skip forwards.
+                          "forward": bool(getattr(msg, "forward", None) is not None or getattr(msg, "fwd_from", None) is not None)})
         return posts
     try:
         # HARD TIMEOUT: iter_messages() can hang forever if the MTProto socket
@@ -5931,6 +6033,7 @@ async def _userbot_edit_caption_with_premium_emoji(chat, msg_id, text, emoji_id,
 # ═══════════════════════════════════════════════════════════════════════════
 _MEDIA_FILE_CACHE = {}   # file_id -> local path (downloaded once)
 _MEDIA_TL_CACHE   = {}   # file_id -> telethon media object (no re-upload)
+_UPLOAD_INFLIGHT = {}
 _MEDIA_CACHE_DIR  = os.path.join(DATA_DIR, "media_cache") if "DATA_DIR" in dir() else "/tmp/wizard_media"
 
 def _media_cache_dir():
@@ -5945,6 +6048,9 @@ def invalidate_media_cache(file_id=None):
     """Owner naya media set kare to purana cache foran chhod do."""
     if file_id:
         _MEDIA_TL_CACHE.pop(file_id, None)
+        _i = _UPLOAD_INFLIGHT.pop(file_id, None)
+        if _i:
+            _i[0].set()
         _MEDIA_FILE_CACHE.pop(file_id, None)
     else:
         _MEDIA_TL_CACHE.clear()
@@ -5963,6 +6069,19 @@ async def _userbot_send_media_with_emoji(bot_app, chat, file_id, file_type, text
     _orig_text = text
     try:
         cached_media = _MEDIA_TL_CACHE.get(file_id)
+        if cached_media is None:
+            import asyncio as _aio, time as _tm
+            _inf = _UPLOAD_INFLIGHT.get(file_id)
+            if _inf is not None and (_tm.time() - _inf[1]) < 15:
+                try:
+                    await _aio.wait_for(_inf[0].wait(), timeout=10)
+                except Exception:
+                    pass
+                cached_media = _MEDIA_TL_CACHE.get(file_id)
+                if cached_media is None:
+                    _UPLOAD_INFLIGHT.pop(file_id, None)
+            else:
+                _UPLOAD_INFLIGHT[file_id] = (_aio.Event(), _tm.time())
         # Stale cache: a photo cached for a video/gif (from the .jpg bug) must
         # not be reused — drop it so we re-download and send as video.
         if (cached_media is not None and file_type in ('video', 'gif')
@@ -6047,6 +6166,9 @@ async def _userbot_send_media_with_emoji(bot_app, chat, file_id, file_type, text
             try:
                 if getattr(msg, "media", None) is not None:
                     _MEDIA_TL_CACHE[file_id] = msg.media
+                    _i = _UPLOAD_INFLIGHT.pop(file_id, None)
+                    if _i:
+                        _i[0].set()
             except Exception:
                 pass
         logger.info(f"✅ Userbot media send SUCCESS (no pencil) file_type={file_type} "
@@ -6124,6 +6246,12 @@ async def _start_second_userbot(bot):
     monitor-only. Session: SESSION_STRING_2 env, or userbot_session2.txt file.
     Reuses the client init_userbot already created (no duplicate connection)."""
     global userbot_client2
+    # USERBOT2_OFF_NOV25: skip userbot 2 entirely when disabled, so the
+    # dropbot owns the @Wizard_Scan session alone (one session, one
+    # connection). No connect, no NewMessage handler, no channel-join loop.
+    if os.environ.get("DISABLE_USERBOT2", "").strip() == "1":
+        logger.info("2nd userbot OFF (DISABLE_USERBOT2=1) - @Wizard_Scan left to dropbot.")
+        return
     try:
         api_id = int(os.environ.get("USERBOT_API_ID_2", "") or 0) or OWNER_API_ID
         api_hash = os.environ.get("USERBOT_API_HASH_2", "") or OWNER_API_HASH
@@ -6255,3 +6383,15 @@ except Exception:
 
 # POINTS_REVISED_NOV17
 # FLOODWAIT_FIX_NOV17
+
+# HYPE_CHAIN_NOV30 applied
+
+# HYPE_CHAIN_SUPPORT_NOV30 applied
+
+# MONAD_CHAIN_NOV30 applied
+
+# MONAD_CHAIN_SUPPORT_NOV30 applied
+
+# ELYSIUM_CHAIN_NOV30 applied
+
+# ELYSIUM_CHAIN_SUPPORT_NOV30 applied
