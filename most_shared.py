@@ -35,6 +35,9 @@ MS_NUM_FB = {1: "1️⃣", 2: "2️⃣", 3: "3️⃣", 4: "4️⃣", 5: "5️⃣
 # chain emojis (replace the chain NAME text)
 MS_EMO_CHAIN = {"ETH": 6003811981373481284, "SOL": 6005751257891873230, "RH": 6006056458267927158,
                 "BASE": 6005867849074089416, "TON": 6003324876247539937, "BNB": 6006000834146475247,
+                "HYPERLIQUID": 5794231007691415404,
+                "MONAD": 5796351944146559692,
+                "ELYSIUM": 5794255458940232405,
                 "ARC": 6005905198109695565}
 MS_CHAIN_ALIAS = {"BSC": "BNB", "SOLANA": "SOL", "ETHEREUM": "ETH"}
 
@@ -410,9 +413,102 @@ def _ms_snapshot(toks):
     return keep
 
 
+# ---- videobot handoff (VIDEOBOT_HANDOFF_NOV26) ----
+# The Most Shared video render moved to the separate videobot process.
+# This file only writes the token list (+ logo files) as a request and
+# waits for the finished video. Same 240s timeout as the old in-bot
+# build; on timeout / videobot down it returns None and the post goes
+# out text-only, exactly like a failed build today.
+import json as _msvb_json
+
+_MSVB_DIR = os.environ.get("VIDEOBOT_DIR", "/opt/videobot")
+_MSVB_QUEUE = os.path.join(_MSVB_DIR, "queue")
+_MSVB_OUT = os.path.join(_MSVB_DIR, "out")
+_MSVB_LOGOS = os.path.join(_MSVB_DIR, "shared", "ms-logos")
+_MSVB_HEARTBEAT = os.path.join(_MSVB_DIR, "heartbeat.json")
+
+
+def _msvb_alive(max_age=60):
+    """True when videobot's heartbeat is fresh (written every 10s by a
+    thread, even mid-render). Stale/missing = videobot down: fall back
+    at once, never wait."""
+    try:
+        return bool(os.path.exists(_MSVB_HEARTBEAT)
+                    and (_ms_time.time() - os.path.getmtime(_MSVB_HEARTBEAT)) < max_age)
+    except Exception:
+        return False
+
+
+async def _msvb_wait(req_id, timeout):
+    """Poll for /opt/videobot/out/<req_id>.done up to timeout seconds.
+    Returns the finished .mp4 path, or None. Never raises. Consumes
+    the .done file."""
+    done_path = os.path.join(_MSVB_OUT, req_id + ".done")
+    deadline = _ms_time.time() + float(timeout or 0)
+    while _ms_time.time() < deadline:
+        try:
+            if os.path.exists(done_path):
+                with open(done_path, encoding="utf-8") as f:
+                    st = _msvb_json.load(f) or {}
+                try:
+                    os.remove(done_path)
+                except Exception:
+                    pass
+                if st.get("ok") and st.get("path") and os.path.exists(st["path"]):
+                    return st["path"]
+                logger.warning("videobot: mostshared render failed %s: %s", req_id, st.get("error"))
+                return None
+        except Exception as e:
+            logger.warning("videobot: mostshared wait read failed %s: %s", req_id, e)
+            return None
+        await asyncio.sleep(2)
+    logger.warning("videobot: mostshared wait timed out %s after %ss", req_id, timeout)
+    return None
+
+
 async def _ms_make_video(toks):
-    import most_shared_video as _msv
-    return await _ms_run(_msv.build_most_shared_video, _ms_video_tokens(toks), timeout=240)
+    # VIDEOBOT_HANDOFF_NOV26: no ffmpeg on the main bot. Write the token
+    # list (+ logo files) as a request for videobot and wait up to 240s
+    # (same timeout as the old in-bot build). Returns the video path or
+    # None (videobot down / timeout / render error -> text-only post).
+    # Never raises.
+    try:
+        if not _msvb_alive():
+            logger.warning("videobot: heartbeat stale, mostshared video skipped (text-only post)")
+            return None
+        req_id = "ms-%d" % int(_ms_time.time())
+        try:
+            os.makedirs(_MSVB_LOGOS, exist_ok=True)
+            os.makedirs(_MSVB_QUEUE, exist_ok=True)
+        except Exception:
+            pass
+        tokens = []
+        for i, t in enumerate(_ms_video_tokens(toks)):
+            logo_path = None
+            logo = t.get("logo")
+            if isinstance(logo, (bytes, bytearray)) and len(logo) > 200:
+                try:
+                    sym = "".join(ch for ch in str(t.get("symbol", "tok")) if ch.isalnum()) or "tok"
+                    logo_path = os.path.join(_MSVB_LOGOS, "%s-%s-%d.bin" % (req_id, sym, i))
+                    with open(logo_path, "wb") as f:
+                        f.write(bytes(logo))
+                except Exception:
+                    logo_path = None
+            tokens.append({"symbol": t.get("symbol"), "chain": t.get("chain"),
+                           "count": t.get("count"), "ath_mc": t.get("ath_mc"),
+                           "from_mc": t.get("from_mc"), "x": t.get("x"),
+                           "logo_path": logo_path})
+        req = {"kind": "mostshared", "id": req_id, "tokens": tokens,
+               "ts": _ms_time.time()}
+        path = os.path.join(_MSVB_QUEUE, req_id + ".json")
+        tmp = path + ".tmp.%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            _msvb_json.dump(req, f)
+        os.replace(tmp, path)
+        return await _msvb_wait(req_id, 240)
+    except Exception as e:
+        logger.warning("videobot: _ms_make_video handoff failed: %s: %s", type(e).__name__, e)
+        return None
 
 
 def _ms_cleanup(*paths):
@@ -660,3 +756,9 @@ def register_most_shared(app):
     if os.environ.get("MOST_SHARED_AUTO", "1") != "0":
         app.job_queue.run_repeating(most_shared_auto_job, interval=30, first=120)
         logger.info(f"most_shared: auto posting ON daily at {MS_POST_HOUR:02d}:00 Turkey time (UTC+{MS_TZ_OFFSET_H})")
+
+# HYPE_CHAIN_NOV30 applied
+
+# MONAD_CHAIN_NOV30 applied
+
+# ELYSIUM_CHAIN_NOV30 applied
