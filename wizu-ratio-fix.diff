@@ -1,0 +1,37 @@
+--- /tmp/x_alert.py	2026-11-03 07:08:44.883421448 -0800
++++ /tmp/x_alert_patched.py	2026-11-03 07:11:25.179420815 -0800
+@@ -3074,6 +3074,21 @@
+                 logger.warning(
+                     f"Ignoring conflicting price ratio {price_ratio:.2f}x; "
+                     f"DexScreener MC ratio is {mc_ratio:.2f}x for {call.get('ca','')[:12]}…")
++        # FIX (2026-11-03, fake-X on dipping token): jab price_ratio 0 ho
++        # (price field missing ya entry_price capture nahi hui) to upar wali
++        # saari price-vs-MC cross-checks skip ho jati hain aur mc_ratio bilkul
++        # unverified pass ho jata hai — ek galat/stale/manipulated MC field
++        # seedha 30x+ fake alert bana deta hai. Bina price verification ke 2x+
++        # ka claim trust nahi ho sakta: last confirmed peak par hold karo.
++        if price_ratio <= 0 and mc_ratio >= 2:
++            try:
++                _hold = float(call.get("peak_ratio", 0) or 0)
++            except (TypeError, ValueError):
++                _hold = 0.0
++            logger.warning(
++                f"🚫 Unverified MC spike {mc_ratio:.2f}x (no price to cross-check) for "
++                f"{call.get('ca','')[:12]}… — holding at last peak {_hold:.2f}x instead of alerting")
++            return _hold
+         return mc_ratio
+     # Last-resort price tracking is deliberately conservative. Once a real MC
+     # appears, all future ticks automatically switch to MC-first tracking.
+@@ -3150,7 +3165,11 @@
+                 f"holding at 0 (no alert this tick).")
+             return 0.0
+         return ratio
+-    if ratio > max(prev_peak * 20, 50):
++    # FIX (2026-11-03): floor 50x se 10x — 1x peak wali fresh call par ek hi
++    # tick me 33x fake aaram se 50x ke neeche se nikal jata tha. Asli pump
++    # tick-dar-tick gradually upar jata hai; ek hi 2-second tick me 10x+ ka
++    # jump waise bhi na-mumkin hai, is liye ye ceiling real alerts ko nahi rokti.
++    if ratio > max(prev_peak * 20, 10):
+         logger.warning(
+             f"🚫 Rejecting implausible jump {prev_peak:.2f}x → {ratio:.2f}x "
+             f"for {call.get('ca','')[:12]}… (>20x prior peak in one tick) — "
