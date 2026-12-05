@@ -247,6 +247,9 @@ DROP_DETAILS_CHAIN_EMOJIS = {
     "BNB": 5821408568603058588, "BSC": 5821408568603058588,
     "BASE": 5821088567769701396, "RH": 5821306460050562617,
     "TON": 5821137045065572054, "ARC": 5861917123885932251,
+    "HYPERLIQUID": 5794211396870741689,
+    "MONAD": 5794211396870741689,
+    "ELYSIUM": 5796689300942758863,
 }
 _GOPLUS_CHAIN_ID = {"ETH": 1, "BNB": 56, "BSC": 56, "BASE": 8453,
                     "ARB": 42161, "POLYGON": 137, "OP": 10, "AVAX": 43114}
@@ -1897,7 +1900,7 @@ async def rt_enqueue_dropped(bot, channel, msg_id, ca, chain, entry_fmt, symbol)
     })
 
 
-async def _process_new_call(bot, channel: str, msg_id, text: str, post_date=None):
+async def _process_new_call(bot, channel: str, msg_id, text: str, post_date=None, is_forward=False):
     """Process a single new message for a tracked channel.
     Zero blocking — track instantly, dex filled later by milestone_job.
     Returns True if a new call was registered."""
@@ -1913,6 +1916,21 @@ async def _process_new_call(bot, channel: str, msg_id, text: str, post_date=None
 
         # Mark as seen immediately — no re-processing on next poll
         if msg_id_str in seen_message_ids[channel]:
+            return False
+
+        # RANK_FWD_FIX_NOV25: a forwarded message is never a new call.
+        # (Owner forwarded an X alert into a channel and the bot made
+        # it a dropped call.) Forwards carry another post's CA/text,
+        # so they must not create calls, launchpad alerts, or X
+        # alerts. Mark seen and skip. Fail-safe: callers pass
+        # is_forward=False when they cannot tell, so a real new
+        # call is never blocked by this guard.
+        if is_forward:
+            seen_message_ids[channel].add(msg_id_str)
+            try:
+                logger.info(f"Forward skipped @{channel}/{msg_id_str} (not a new call)")
+            except Exception:
+                pass
             return False
 
         # ── Redeploy anti-spam gate ──────────────────────────────────────────
@@ -1993,6 +2011,12 @@ async def _process_new_call(bot, channel: str, msg_id, text: str, post_date=None
             logger.warning(f"Launchpad mentioned but no usable link @{channel}/{msg_id_str}: "
                            f"{(text or '')[:200]}")
 
+
+        # DROPBOT_MODE_NOV24: dropped calls are handled by the separate
+        # dropbot. This bot only imports them (dropbot_import_job). Launchpad
+        # detection above still runs, so presale alerts keep working.
+        if os.environ.get("DROPBOT_MODE") == "1":
+            return False
 
         # A caller message is accepted when the normal call detector matches OR
         # when a real token CA is present. This keeps tracking alive if a caller
@@ -2702,6 +2726,122 @@ _RT_COVERED = set()
 _RT_COVERED2 = set()      # channels covered by the optional 2nd userbot
 userbot_client2 = None    # optional 2nd account: MONITORING ONLY (never sends)
 
+# DROPBOT_IMPORT_NOV24: dropbot ki posted calls ko import karo.
+# Dropbot apna record /opt/dropbot/data/dropbot_calls.json me likhta hai.
+# Yeh job use READ karke main bot ke tracked_calls me daalta hai, taake
+# X alerts / leaderboard / dip pehle ki tarah chalte rahen.
+# Sirf entry_locked calls import hoti hain (dropbot ne entry confirm karke
+# alert post kar di hai). Entry revise hone par (48s confirm task) main bot
+# ki entry bhi upar update hoti hai.
+DROPBOT_CALLS_FILE = "/opt/dropbot/data/dropbot_calls.json"
+# DROPBOT_IMPORT_FAST_NOV27: keys already known as CA duplicates
+# of another tracked call. In-memory only; a restart clears it
+# and one full scan repopulates it.
+_DROPBOT_IMPORT_DUP = set()
+
+
+async def dropbot_import_job(context):
+    try:
+        with open(DROPBOT_CALLS_FILE, encoding="utf-8") as f:
+            incoming = json.load(f) or {}
+    except FileNotFoundError:
+        return  # dropbot abhi start nahi hua
+    except Exception as e:
+        logger.warning(f"dropbot_import: read failed: {e}")
+        return
+    added = 0
+    updated = 0
+    for call_key, c in incoming.items():
+        try:
+            # DROPBOT_IMPORT_FAST_NOV27: skip work already done. The CA
+            # scan below is O(len(tracked_calls)) per incoming key. It
+            # ran every 10s for every key, including thousands of
+            # already-imported calls, so each import tick did millions
+            # of iterations and blocked the event loop. That is why
+            # monbot_import_job / dipbot_import_job kept logging
+            # "maximum number of running instances reached (1)" and X
+            # / dip alerts arrived seconds late. Imported keys need no
+            # scan: the same-key entry-update branch below is a cheap
+            # O(1) dict lookup. Known duplicates skip entirely. The
+            # set is in-memory only: a restart clears it and one full
+            # scan repopulates it, so a duplicate whose original was
+            # deleted can still import after a restart.
+            if call_key in _DROPBOT_IMPORT_DUP:
+                continue
+            _dt_skip = False
+            if call_key not in tracked_calls:
+                try:
+                    _dt_ca = str(c.get("ca", "") or "").lower()
+                    _dt_ch = c.get("channel", "")
+                    if _dt_ca and _dt_ch:
+                        for _dt_k, _dt_o in list(tracked_calls.items()):
+                            try:
+                                if (_dt_o.get("channel") == _dt_ch
+                                        and (str(_dt_o.get("ca", "")).lower() == _dt_ca
+                                             or _dt_k.lower() == f"{_dt_ch}_{_dt_ca}".lower())):
+                                    if _dt_k != call_key:
+                                        logger.info(f"dropbot_import: CA duplicate, same call as {_dt_k} (incoming key {call_key}, incoming msg {c.get('msg_id', '?')} vs existing msg {_dt_o.get('msg_id', '?')}) - skipping, original entry kept")
+                                        _dt_skip = True
+                                    break
+                            except Exception:
+                                continue
+                except Exception:
+                    _dt_skip = False
+            if _dt_skip:
+                _DROPBOT_IMPORT_DUP.add(call_key)
+                continue
+            if call_key in tracked_calls:
+                # Entry revise hui ho to main bot ki entry bhi upar karo
+                # (sirf live-src entries, aur sirf meaningful jump par).
+                _old = tracked_calls[call_key]
+                _new_mc = float(c.get("entry_mc", 0) or 0)
+                _old_mc = float(_old.get("entry_mc", 0) or 0)
+                if (_new_mc > 0 and _old_mc > 0 and _new_mc > _old_mc * 1.08
+                        and _old.get("entry_src") in ("live", "live_fdv", "post_unconfirmed")):
+                    _old["entry_mc"] = _new_mc
+                    _old["entry_fmt"] = c.get("entry_fmt", _old.get("entry_fmt", "N/A"))
+                    _old["entry_price"] = float(c.get("entry_price", 0) or _old.get("entry_price", 0))
+                    updated += 1
+                continue
+            if not c.get("entry_locked"):
+                continue  # entry abhi confirm nahi — agle tick par aayegi
+            tracked_calls[call_key] = {
+                "channel": c.get("channel", ""),
+                "msg_id": str(c.get("msg_id", "")),
+                "ca": c.get("ca", ""),
+                "chain": c.get("chain", "SOL"),
+                "entry_mc": float(c.get("entry_mc", 0) or 0),
+                "entry_price": float(c.get("entry_price", 0) or 0),
+                "entry_fmt": c.get("entry_fmt", "N/A"),
+                "entry_locked": True,
+                "entry_src": c.get("entry_src", "live"),
+                "entry_confirmed": bool(c.get("entry_confirmed", False)),
+                "post_mc_hint": float(c.get("post_mc_hint", 0) or 0),
+                "symbol": c.get("symbol", ""),
+                "tracked_since": c.get("tracked_since", datetime.utcnow().isoformat()),
+                "dex_pending": bool(c.get("dex_pending", False)),
+                "series": c.get("series", [1.0]),
+                "drop_post_id": c.get("drop_post_id"),
+                "drop_post_media": bool(c.get("drop_post_media", False)),
+            }
+            try:
+                _hs_register_call(c.get("channel", ""), call_key, c.get("chain", "SOL"))
+            except Exception:
+                pass
+            try:
+                # Wahi deterministic sid jo dropbot ne Details link me diya tha
+                _register_drop_details(c.get("channel", ""), c.get("ca", ""))
+            except Exception:
+                pass
+            added += 1
+        except Exception as e:
+            logger.warning(f"dropbot_import: skip {call_key}: {e}")
+            continue
+    if added or updated:
+        _save_tracked()
+        logger.info(f"dropbot_import: {added} new, {updated} entry-updated")
+
+
 async def setup_realtime_monitoring(bot):
     """Register a Telethon event handler so new KOL posts are tracked instantly (< 2 sec).
     Falls back to the 15s polling loop if userbot is not connected.
@@ -2893,7 +3033,11 @@ async def setup_realtime_monitoring(bot):
                 if msg_id in seen_message_ids[username]:
                     return
                 # NOTE: do NOT add to seen here — _process_new_call owns that state
-                await _process_new_call(_bot_ref, username, msg_id, text, getattr(event, "date", None))
+                # RANK_FWD_FIX_NOV25: forwarded messages are never new calls.
+                # Telethon sets message.forward (MessageFwdHeader) on forwards.
+                _msg_obj = getattr(event, "message", None)
+                _is_fwd = bool(_msg_obj is not None and (getattr(_msg_obj, "forward", None) is not None or getattr(_msg_obj, "fwd_from", None) is not None))
+                await _process_new_call(_bot_ref, username, msg_id, text, getattr(event, "date", None), is_forward=_is_fwd)
             except (RuntimeError, TypeError) as e:
                 # Telethon v1.44.0 internal errors — log only, don't re-raise
                 logger.debug(f"Realtime handler Telethon noise: {e}")
@@ -3354,7 +3498,7 @@ async def _scan_job_body(context: ContextTypes.DEFAULT_TYPE):
                         mid = str(post["id"])
                         if mid in seen_message_ids[channel]:
                             continue
-                        if await _process_new_call(bot, channel, mid, post["text"], post.get("date")):
+                        if await _process_new_call(bot, channel, mid, post["text"], post.get("date"), is_forward=bool(post.get("forward", False))):
                             found += 1
                             try:
                                 _pd = post.get("date")
@@ -3381,3 +3525,9 @@ async def _scan_job_body(context: ContextTypes.DEFAULT_TYPE):
 # FWATCH_NOV17
 # SOCIALS_TREE_FIX_NOV17
 # FLOODWAIT_FIX_NOV17
+
+# HYPE_CHAIN_NOV30 applied
+
+# MONAD_CHAIN_NOV30 applied
+
+# ELYSIUM_CHAIN_NOV30 applied
