@@ -1,0 +1,55 @@
+--- /tmp/champion_video.py	2026-11-03 23:30:47.202527903 +0500
++++ /tmp/champion_video_patched.py	2026-11-03 23:32:27.918456036 +0500
+@@ -756,6 +756,10 @@
+ 
+ _BUILD_LOCK = threading.Lock()   # ONE video build at a time (RAM): held by the build thread itself,
+ _PENDING = 0                     # so it stays held even if the asyncio side timed out
++# FIX (2026-11-03): pehle sirf 1 build + 1 queued hota tha, teesra champion
++# aate hi "normal alert" par gir jata tha. Ab 1 building + 5 queued tak sab
++# line me lagte hain — video late aayegi lekin aayegi zaroor (owner requirement).
++_MAX_QUEUED = 5
+ 
+ 
+ def _malloc_trim():
+@@ -767,8 +771,10 @@
+ 
+ 
+ def _locked_build(token, kw):
+-    if not _BUILD_LOCK.acquire(timeout=8):      # busy for >8s -> give up, normal alert, no wasted CPU
+-        log.warning("champion video skipped: waited 8s for the previous build -> normal alert")
++    # FIX (2026-11-03): 8s me give up karne ki bajaye apni baari ka wait karo.
++    # Caller (45s timeout) khud faisla karega kab give up karna hai.
++    if not _BUILD_LOCK.acquire(timeout=50):
++        log.warning("champion video skipped: waited 50s for the previous build -> normal alert")
+         return None
+     try:
+         if token.get("cancel"):                 # caller already gave up while we were queued
+@@ -783,11 +789,13 @@
+ 
+ async def build_champion_video_async(timeout=25, **kw):
+     """Non-blocking wrapper. Returns mp4 path, or None on any failure/timeout/overload so the
+-    caller can fall back to the normal alert. At most 1 build runs + 1 waits; a burst of
+-    champion alerts beyond that gets the normal alert instantly instead of piling up RAM."""
++    caller can fall back to the normal alert. At most 1 build runs + _MAX_QUEUED wait in line;
++    a burst beyond that gets the normal alert instantly instead of piling up RAM.
++    FIX (2026-11-03): queue 1 -> _MAX_QUEUED taake simultaneous champion alerts
++    me har ek ki video bane, chahe thodi late aaye."""
+     global _PENDING
+-    if _PENDING >= 2:
+-        log.warning("champion video skipped: build busy + 1 queued -> normal alert")
++    if _PENDING >= _MAX_QUEUED + 1:
++        log.warning(f"champion video skipped: {_MAX_QUEUED} already queued -> normal alert")
+         return None
+     _PENDING += 1
+     token = {}
+@@ -808,7 +816,9 @@
+     stats: dict(rank=, points=, calls=, win_rate=) from the leaderboard data.
+     Returns mp4 path, or None -> caller posts the normal alert instead."""
+     stats = stats or {}
+-    timeout = timeout or float(os.environ.get("CHAMPION_VIDEO_TIMEOUT", "15"))
++    # FIX (2026-11-03): 15s me queued video ka number hi nahi aata tha.
++    # 45s do taake line me lagi video ban kar aa sake (late alert is fine).
++    timeout = timeout or float(os.environ.get("CHAMPION_VIDEO_TIMEOUT", "45"))
+     return await build_champion_video_async(
+         timeout=timeout, kol_name=channel, x_val=x_val, symbol=symbol, chain=chain,
+         entry_mc=entry_fmt, now_mc=cur_fmt, rank=stats.get("rank", "-"),
