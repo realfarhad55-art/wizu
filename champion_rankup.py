@@ -67,7 +67,8 @@ _rankup_log = logging.getLogger("champion_rankup")
 RANKUP_STATE_FILE = "champion_ranks.json"   # data/champion_ranks.json on VPS
 RANKUP_TOP_N = 5
 RANKUP_CHAMPIONS_N = 10  # Champions post 134 shows the top 10; the state
-# file tracks all 10 so a new champion at rank 6-10 is detected too.
+# file tracks all 10 so a rank 6-10 channel climbing into the top 5 is
+# still detected. Rank-up POSTS are top-5 only (DEC04).
 RANKUP_JOB_INTERVAL_SECONDS = 20
 
 # Per-rank premium emoji sets. All five sets are in (user sent #5 in the
@@ -205,36 +206,8 @@ RANKUP_COPY = {
         "@{channel} is now Champion KOL Rank #1 on WizardScan with {points} points. "
         "The top spot is theirs now, and every other KOL is chasing them.",
     ),
-    # Generic champion entries at ranks 6-10 (Nov 16): a channel that
-    # newly qualifies as a champion (100+ points AND a real 2x+ call)
-    # but lands below the top 5 still gets one post. Titles use
-    # "{channel}" (no @) like every other title - the channel name
-    # links to the Champions post; paragraphs keep "@{channel}".
-    (None, 6): (
-        "{channel} Becomes a Champion KOL",
-        "@{channel} has earned {points} points and became "
-        "Champion KOL Rank #6.",
-    ),
-    (None, 7): (
-        "{channel} Becomes a Champion KOL",
-        "@{channel} has earned {points} points and became "
-        "Champion KOL Rank #7.",
-    ),
-    (None, 8): (
-        "{channel} Becomes a Champion KOL",
-        "@{channel} has earned {points} points and became "
-        "Champion KOL Rank #8.",
-    ),
-    (None, 9): (
-        "{channel} Becomes a Champion KOL",
-        "@{channel} has earned {points} points and became "
-        "Champion KOL Rank #9.",
-    ),
-    (None, 10): (
-        "{channel} Becomes a Champion KOL",
-        "@{channel} has earned {points} points and became "
-        "Champion KOL Rank #10.",
-    ),
+    # DEC04: rank 6-10 RANKUP_COPY entries removed - rank-up posts
+    # are top-5 only.
 }
 
 # ─── Shared-namespace helpers ────────────────────────────────────────────────
@@ -814,38 +787,17 @@ def _rankup_detect_changes(old_ranks, current_top5):
     return events
 
 
-def _rankup_detect_new_champions(old_ranks, current_top10):
-    """New champions at ranks 6-10 (outside the top 5). Returns events
-    in new-rank order: [{channel, new_rank, old_rank: None}] for
-    channels in the current top 10 at rank 6-10 that were NOT
-    champions before (absent from the stored state entirely). Ranks
-    1-5 are handled by _rankup_detect_changes, so they are skipped
-    here; a channel already in state — even at a worse rank — is NOT
-    a new champion, so a move like #8 -> #7 produces no event."""
-    old = {str(k).lower(): int(v) for k, v in dict(old_ranks or {}).items()}
-    events = []
-    seen = {}
-    for i, ch in enumerate(list(current_top10 or [])[:RANKUP_CHAMPIONS_N]):
-        key = str(ch or "").lstrip("@").strip().lower()
-        if not key or key in seen:
-            continue
-        seen[key] = str(ch).lstrip("@").strip()
-        new_rank = i + 1
-        if new_rank <= RANKUP_TOP_N:
-            continue  # top 5: _rankup_detect_changes owns it
-        if key in old:
-            continue  # already a champion — no new-entry post
-        events.append({"channel": seen[key], "new_rank": new_rank,
-                       "old_rank": None})
-    return events
+# DEC04: _rankup_detect_new_champions removed - rank-up posts are
+# top-5 only. The state file still tracks all top 10, so a rank
+# 6-10 channel climbing into the top 5 is still detected.
 
 
 def _rankup_next_state(old_ranks, current_top10, ok_events):
     """State to store after a job run. Channels still in the top 10 keep
     their new rank — EXCEPT events whose post FAILED: those keep their OLD
     rank (or stay absent), so the next run retries them. Leavers are
-    removed. ok_events = the events from _rankup_detect_changes +
-    _rankup_detect_new_champions that actually posted. current_top10
+    removed. ok_events = the events from _rankup_detect_changes that
+    actually posted. current_top10
     is the full champion list in rank order (1-10); passing a top-5
     list behaves exactly like the old top-5-only version."""
     old = {str(k).lower(): int(v) for k, v in dict(old_ranks or {}).items()}
@@ -855,8 +807,7 @@ def _rankup_next_state(old_ranks, current_top10, ok_events):
             ev.get("new_rank"))
     top10 = list(current_top10 or [])[:RANKUP_CHAMPIONS_N]
     events = {str(ev.get("channel", "")).lstrip("@").strip().lower()
-              for ev in (_rankup_detect_changes(old, top10[:RANKUP_TOP_N])
-                         + _rankup_detect_new_champions(old, top10))}
+              for ev in _rankup_detect_changes(old, top10[:RANKUP_TOP_N])}
     new_state = {}
     for i, ch in enumerate(top10):
         key = str(ch or "").lstrip("@").strip().lower()
@@ -1004,26 +955,94 @@ def _rankup_video_kwargs(channel, rank, points, alpha_calls, title,
     }
 
 
-async def _rankup_build_video(channel, rank, points, alpha_calls, title):
-    """Build the per-post video via the parallel renderer module.
-    Returns the file path, or None on any failure (caller: no post)."""
+# ---- videobot handoff (VIDEOBOT_HANDOFF_NOV26) ----
+# Rank-up videos render in the separate videobot process now (ffmpeg
+# off the main bot). Same 120s wait; on videobot down / timeout /
+# render error this returns None and the caller posts nothing, exactly
+# like a failed build today.
+_RKVB_DIR = os.environ.get("VIDEOBOT_DIR", "/opt/videobot")
+_RKVB_QUEUE = os.path.join(_RKVB_DIR, "queue")
+_RKVB_OUT = os.path.join(_RKVB_DIR, "out")
+_RKVB_HEARTBEAT = os.path.join(_RKVB_DIR, "heartbeat.json")
+
+
+def _rkvb_alive(max_age=60):
+    """True when videobot's heartbeat is fresh (written every 10s by a
+    thread, even mid-render). Stale/missing = videobot down: fall back
+    at once, never wait."""
     try:
-        import champion_rankup_video
+        return bool(os.path.exists(_RKVB_HEARTBEAT)
+                    and (time.time() - os.path.getmtime(_RKVB_HEARTBEAT)) < max_age)
+    except Exception:
+        return False
+
+
+async def _rkvb_wait(req_id, timeout):
+    """Poll for /opt/videobot/out/<req_id>.done up to timeout seconds.
+    Returns the finished .mp4 path, or None. Never raises. Consumes
+    the .done file."""
+    done_path = os.path.join(_RKVB_OUT, req_id + ".done")
+    deadline = time.time() + float(timeout or 0)
+    while time.time() < deadline:
+        try:
+            if os.path.exists(done_path):
+                with open(done_path, encoding="utf-8") as f:
+                    st = json.load(f) or {}
+                try:
+                    os.remove(done_path)
+                except Exception:
+                    pass
+                if st.get("ok") and st.get("path") and os.path.exists(st["path"]):
+                    return st["path"]
+                _rankup_log.warning("videobot: rankup render failed %s: %s", req_id, st.get("error"))
+                return None
+        except Exception as e:
+            _rankup_log.warning("videobot: rankup wait read failed %s: %s", req_id, e)
+            return None
+        await asyncio.sleep(2)
+    _rankup_log.warning("videobot: rankup wait timed out %s after %ss", req_id, timeout)
+    return None
+
+
+async def _rankup_build_video(channel, rank, points, alpha_calls, title):
+    """Ask videobot for the rank-up video. Returns the file path, or None
+    on any failure (caller: no post)."""
+    try:
+        if not _rkvb_alive():
+            _rankup_log.warning("videobot: heartbeat stale, rank-up video skipped @%s rank #%s", channel, rank)
+            return None
         kw = _rankup_video_kwargs(
             channel, rank, points, alpha_calls, title,
             avatar_path=_rankup_avatar_path(channel))
-        path = await asyncio.to_thread(
-            champion_rankup_video.build_rankup_video, **kw)
+        req_id = "rankup-%s-%s-%d" % (str(channel).lstrip("@").lower(), int(rank), int(time.time() * 1000) % 100000)
+        avatar_file = None
+        try:
+            av = kw.get("avatar_path")
+            if av and os.path.exists(av):
+                avatar_file = os.path.basename(av)
+        except Exception:
+            avatar_file = None
+        req = {"kind": "rankup", "id": req_id,
+               "channel": str(channel).lstrip("@"),
+               "rank": int(rank), "points": int(points),
+               "calls": kw.get("calls") or [],
+               "title": title, "avatar_file": avatar_file,
+               "ts": time.time()}
+        try:
+            os.makedirs(_RKVB_QUEUE, exist_ok=True)
+        except Exception:
+            pass
+        path = os.path.join(_RKVB_QUEUE, req_id + ".json")
+        tmp = path + ".tmp.%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(req, f)
+        os.replace(tmp, path)
+        return await _rkvb_wait(req_id, 120)
     except Exception as e:
         _rankup_log.warning(
-            f"🏆 Rank-up video build failed @{channel} rank #{rank}: "
-            f"{type(e).__name__}: {e}")
+            "videobot: rank-up video request failed @%s rank #%s: %s: %s",
+            channel, rank, type(e).__name__, e)
         return None
-    if not path or not os.path.exists(path):
-        _rankup_log.warning(
-            f"🏆 Rank-up video missing @{channel} rank #{rank}: {path}")
-        return None
-    return path
 
 
 def _rankup_delete_video(path):
@@ -1390,10 +1409,11 @@ async def champion_rankup_job(context):
                 f"no posts ({[c for c, _, _ in current]})")
             return
         events = _rankup_detect_changes(old, names)
-        events += _rankup_detect_new_champions(old, names10)
+        # DEC04: top-5 only. The old _rankup_detect_new_champions() call
+        # posted rank 6-10 debuts (e.g. post 132446, rank #7) - removed.
         # RANKUP_DEDUP_NOV20: per-stint dedup for top-5 ranks. Rank 1
-        # always posts; ranks 2-5 post once per stint; ranks 6-10
-        # new-champion entries are never filtered. Leavers reset.
+        # always posts; ranks 2-5 post once per stint. Ranks 6-10 never
+        # post (DEC04 top-5 only). Leavers reset.
         alerted = _rankup_load_alerted()
         alerted, _removed = _rankup_prune_alerted(alerted, names10)
         for _key in _removed:
@@ -1406,9 +1426,9 @@ async def champion_rankup_job(context):
                 "alerted this stint, skipping")
         # Diagnostic: a champion sitting outside the top 5 whose rank
         # moved (or dropped out of the top 5) gets no post — log it so
-        # the journal shows why. New champions at 6-10 DO post (the
-        # event above), so they are not logged here; unchanged ranks
-        # are not logged either (would spam every 20s).
+        # the journal shows why. New champions at 6-10 no longer post
+        # (DEC04 top-5 only), so they are not logged here; unchanged
+        # ranks are not logged either (would spam every 20s).
         for i, (c, _, _) in enumerate(current):
             rank = i + 1
             if rank <= RANKUP_TOP_N:
