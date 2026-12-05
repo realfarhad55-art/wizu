@@ -196,7 +196,8 @@ _LOCK = threading.Lock()
 
 
 def _locked(kw):
-    if not _LOCK.acquire(timeout=8):
+    if not _LOCK.acquire(timeout=20):
+        log.warning("history video skipped: render lock busy")  # DELETE_DM_VIDEO_NOV16
         return None
     try:
         _cleanup_old()
@@ -206,7 +207,7 @@ def _locked(kw):
         gc.collect()      # free the frame buffers right away
 
 
-async def build_history_video_async(timeout=20, **kw):
+async def build_history_video_async(timeout=60, **kw):  # DELETE_DM_VIDEO_NOV16
     """Returns mp4 path or None on any failure/timeout (caller falls back to text only)."""
     try:
         return await asyncio.wait_for(asyncio.to_thread(_locked, kw), timeout)
