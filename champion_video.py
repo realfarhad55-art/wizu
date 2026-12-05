@@ -752,8 +752,10 @@ def _gauge_pipeline(*, tier, x_val, kol_name="KOL", symbol="TOKEN", chain="SOL",
 
 def _encode_frames(frame_iter, out_path, crf, preset):
     """Pipe uint8 frames to ffmpeg (libx264). Shared by cold/warm/base renders."""
+    # PERM_DEC04: pin ffmpeg to 2 threads so one render cannot starve
+    # the other workers, dropbot, or the main bot.
     cmd = [ffmpeg_bin(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-           "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+           "-r", str(FPS), "-i", "-", "-threads", "2", "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
            "-pix_fmt", "yuv420p", "-profile:v", "high", "-movflags", "+faststart", "-an", out_path]
     pr = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     for fr in frame_iter:
@@ -804,8 +806,9 @@ def _build_gauge_video_warm(pipe, base_path, out_path, crf, preset):
            "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-"]
     dec = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     frame_bytes = W * H * 3
+    # PERM_DEC04: pin ffmpeg to 2 threads (see _encode_frames).
     enc_cmd = [ffmpeg_bin(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-               "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+               "-r", str(FPS), "-i", "-", "-threads", "2", "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
                "-pix_fmt", "yuv420p", "-profile:v", "high", "-movflags", "+faststart", "-an", out_path]
     enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)
     try:
