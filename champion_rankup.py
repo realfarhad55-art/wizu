@@ -699,10 +699,17 @@ def _rankup_save_alerted(alerted):
 
 
 def _rankup_filter_events(events, alerted):
-    """Dedup top-5 rank-up events per champion stint (pure, unit-tested).
-    Rank 1 always passes (alerts every time). Ranks 2-5 pass only if
-    that rank has not alerted yet in this stint. Rank 6-10 events (new
-    champions) pass untouched. Returns (kept, skipped)."""
+    """Pass rank-up events through (pure, unit-tested). Rank 1 always
+    posts, and ranks 2-5 post on every genuine improvement.
+    RANKUP_FIX_DEC06: the old per-stint dedup is removed. Events only
+    fire on genuine improvements (new_rank < old_rank, see
+    _rankup_detect_changes) and the job persists ranks after every run,
+    so an unchanged rank can never re-fire. The stint list (alerted)
+    only ever suppressed legitimate revisit posts — e.g. maybac
+    #4 -> #3 on Dec 6 was skipped because 3 was already in its list.
+    `alerted` is kept in the signature for callers; it no longer
+    blocks anything. Rank 6-10 events pass untouched (they never post
+    anyway — DEC04 top-5 only). Returns (kept, skipped)."""
     kept, skipped = [], []
     for ev in (events or []):
         try:
@@ -710,16 +717,7 @@ def _rankup_filter_events(events, alerted):
         except (TypeError, ValueError):
             kept.append(ev)
             continue
-        if nr == 1:
-            kept.append(ev)
-        elif 2 <= nr <= 5:
-            key = str(ev.get("channel", "")).lstrip("@").strip().lower()
-            if nr in (alerted or {}).get(key, []):
-                skipped.append(ev)
-            else:
-                kept.append(ev)
-        else:
-            kept.append(ev)
+        kept.append(ev)
     return kept, skipped
 
 
@@ -1414,6 +1412,9 @@ async def champion_rankup_job(context):
         # RANKUP_DEDUP_NOV20: per-stint dedup for top-5 ranks. Rank 1
         # always posts; ranks 2-5 post once per stint. Ranks 6-10 never
         # post (DEC04 top-5 only). Leavers reset.
+        # RANKUP_FIX_DEC06: stint dedup REMOVED in _rankup_filter_events
+        # — genuine improvements (new_rank < old_rank) always post now,
+        # so revisit posts like maybac #4 -> #3 are no longer skipped.
         alerted = _rankup_load_alerted()
         alerted, _removed = _rankup_prune_alerted(alerted, names10)
         for _key in _removed:
