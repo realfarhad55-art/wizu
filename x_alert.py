@@ -1698,6 +1698,43 @@ def _delete_champion_video(path):
     except Exception as e:
         logger.warning(f"🎬 Champion video cache delete failed {path}: {e}")
 
+def _alert_video_thumb(path):
+    """Extract a JPG thumbnail from a rendered alert video at mid-duration,
+    where the final X is showing. THUMB_FIX_DEC06: gauge videos fade in
+    from black and count up, so Telegram's auto thumbnail (first frame)
+    was pure black and champion video posts looked video-less in the feed.
+    Returns the thumb path or None. Never raises."""
+    try:
+        import subprocess
+        if not path or not os.path.exists(path):
+            return None
+        thumb = path + ".thumb.jpg"
+        dur = None
+        try:
+            r = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "csv=p=0", path],
+                capture_output=True, text=True, timeout=10)
+            dur = float((r.stdout or "").strip())
+        except Exception:
+            dur = None
+        t = max(0.5, (dur * 0.5 if dur and dur > 0 else 3.0))
+        r = subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", path,
+             "-frames:v", "1", "-q:v", "4", thumb],
+            capture_output=True, timeout=20)
+        if r.returncode == 0 and os.path.exists(thumb) and os.path.getsize(thumb) > 1000:
+            return thumb
+        try:
+            if os.path.exists(thumb):
+                os.remove(thumb)
+        except Exception:
+            pass
+    except Exception as e:
+        logger.warning(f"alert video thumb failed for {path}: {e}")
+    return None
+
+
 async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, current_fmt,
                                    ca, symbol, badge, text, keyboard, emoji_id, pack):
     """Returns (posted, post_id, needs_emoji_fix). Never raises."""
@@ -1848,6 +1885,8 @@ async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, curren
     if not path or not os.path.exists(path):
         logger.warning(f"🎬 Champion video unavailable @{channel} {x_val}x — normal alert will be sent")
         return False, None, False
+    # THUMB_FIX_DEC06: explicit mid-video thumbnail (see _alert_video_thumb).
+    thumb_path = _alert_video_thumb(path)
 
     # 1) Userbot: video + premium emojis + buttons ek hi send me (no edit/pencil)
     # Round-robin across 2 accounts + failover
@@ -1873,7 +1912,8 @@ async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, curren
                                 buttons=_ptb_keyboard_to_tl(keyboard),
                                 attributes=[DocumentAttributeVideo(
                                     duration=7, w=1920, h=820, supports_streaming=True)],
-                                supports_streaming=True, force_document=False),
+                                supports_streaming=True, force_document=False,
+                                thumb=thumb_path),
                             timeout=USERBOT_MEDIA_TIMEOUT_SECONDS)
                         break
                     except Exception as _se:
@@ -1883,6 +1923,7 @@ async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, curren
                     logger.info(f"🎬 Champion video sent by userbot: @{channel} {x_val}x "
                                 f"rank={badge.get('rank')} msg_id={sent.id}")
                     _delete_champion_video(path)
+                    _delete_champion_video(thumb_path)
                     return True, sent.id, False
         except Exception as e:
             logger.warning(f"🎬 Champion video userbot send failed @{channel}: "
@@ -1892,13 +1933,19 @@ async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, curren
     if not _BOT_CHANNEL_FORBIDDEN["v"]:
         try:
             with open(path, "rb") as fh:
-                m = await bot.send_video(
-                    TARGET_CHANNEL, video=fh, caption=text, parse_mode="HTML",
-                    reply_markup=keyboard, width=1920, height=820, duration=7,
-                    supports_streaming=True)
+                _th = open(thumb_path, "rb") if thumb_path else None
+                try:
+                    m = await bot.send_video(
+                        TARGET_CHANNEL, video=fh, caption=text, parse_mode="HTML",
+                        reply_markup=keyboard, width=1920, height=820, duration=7,
+                        supports_streaming=True, thumbnail=_th)
+                finally:
+                    if _th is not None:
+                        _th.close()
             logger.info(f"🎬 Champion video sent by bot: @{channel} {x_val}x "
                         f"rank={badge.get('rank')} msg_id={m.message_id}")
             _delete_champion_video(path)
+            _delete_champion_video(thumb_path)
             return True, m.message_id, True
         except Exception as e:
             if "not a member" in str(e).lower() or "forbidden" in str(e).lower():
@@ -1906,6 +1953,7 @@ async def _champion_video_try_send(bot, channel, x_val, chain, entry_fmt, curren
             logger.warning(f"🎬 Champion video bot send failed @{channel}: {e}")
     # All sends failed — delete the generated video so the cache does not pile up.
     _delete_champion_video(path)
+    _delete_champion_video(thumb_path)
     return False, None, False
 
 
